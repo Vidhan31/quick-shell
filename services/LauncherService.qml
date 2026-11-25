@@ -313,7 +313,7 @@ Item {
   /* Absolute path because the terminal on this system is an AppImage that is
      not on PATH. Point this at any binary accepting
      <path> [--wait-after-command] [--title=X] -e cmd args. */
-  readonly property string terminalPath: "/home/dev/AppImages/ghostty.appimage"
+  readonly property string terminalPath: "/home/dev/Applications/Ghostty"
   readonly property bool holdTerminal: true
 
   readonly property int maxRows: 50
