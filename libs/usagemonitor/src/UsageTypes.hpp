@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QHash>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -32,6 +33,12 @@ struct TokenWindowBounds {
     qint64 lastDaysStart = 0;
 };
 
+struct WindowSlice {
+    TokenWindow lastDays;
+    QVariantList monthModels;
+    QVariantList monthSources;
+};
+
 struct TokenRefreshResult {
     bool ok = false;
     bool configured = false;
@@ -53,6 +60,9 @@ struct TokenRefreshResult {
     QVariantList monthSources;
     QVariantList dailyUsage;
     QVariantList dailyModelUsage;
+    QVariantList fullDailyUsage;
+    QVariantList recentConversations;
+    QHash<int, WindowSlice> rangeSlices;
 };
 
 TokenWindowBounds computeWindowBounds();

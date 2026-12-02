@@ -30,6 +30,8 @@ signals:
     void refreshed(const TokenRefreshResult &result);
 
 private:
+    bool applyRangeSlice(int days);
+
     QString m_cacheFilePath;
     CollectFn m_collector{nullptr};
 };
@@ -59,6 +61,7 @@ class UsageMonitorBase : public QObject {
     Q_PROPERTY(QVariantMap lastDaysSplit READ lastDaysSplit NOTIFY dataChanged)
     Q_PROPERTY(QString lastRefresh READ lastRefresh NOTIFY dataChanged)
     Q_PROPERTY(QVariantList dailyUsage READ dailyUsage NOTIFY dataChanged)
+    Q_PROPERTY(QVariantList recentConversations READ recentConversations NOTIFY dataChanged)
     Q_PROPERTY(QString error READ error NOTIFY dataChanged)
     Q_PROPERTY(bool busy READ isBusy NOTIFY busyChanged)
     Q_PROPERTY(bool configured READ isConfigured NOTIFY dataChanged)
@@ -81,6 +84,7 @@ public:
     [[nodiscard]] QVariantList allModels() const { return m_allModels; }
     [[nodiscard]] QVariantList monthSources() const { return m_monthSources; }
     [[nodiscard]] QVariantList dailyUsage() const { return m_dailyUsage; }
+    [[nodiscard]] QVariantList recentConversations() const { return m_recentConversations; }
     [[nodiscard]] QVariantMap todaySplit() const { return m_todaySplit; }
     [[nodiscard]] QVariantMap weekSplit() const { return m_weekSplit; }
     [[nodiscard]] QVariantMap monthSplit() const { return m_monthSplit; }
@@ -109,6 +113,8 @@ private slots:
     void onRefreshed(const TokenRefreshResult &result);
 
 private:
+    bool applyRangeSlice(int days);
+
     QString m_cacheFilePath;
     QThread m_thread;
     UsageWorker *m_worker{nullptr};
@@ -123,6 +129,9 @@ private:
     QVariantList m_allModels;
     QVariantList m_monthSources;
     QVariantList m_dailyUsage;
+    QVariantList m_fullDailyUsage;
+    QVariantList m_recentConversations;
+    QHash<int, WindowSlice> m_rangeSlices;
     QVariantMap m_todaySplit;
     QVariantMap m_weekSplit;
     QVariantMap m_monthSplit;

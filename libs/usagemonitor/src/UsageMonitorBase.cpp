@@ -63,6 +63,9 @@ void UsageMonitorBase::applyCachedResult(const TokenRefreshResult &cached) {
     m_allModels = cached.allModels;
     m_monthSources = cached.monthSources;
     m_dailyUsage = cached.dailyUsage;
+    m_fullDailyUsage = cached.fullDailyUsage;
+    m_recentConversations = cached.recentConversations;
+    m_rangeSlices = cached.rangeSlices;
     m_todaySplit = splitMap(m_today);
     m_weekSplit = splitMap(m_week);
     m_monthSplit = splitMap(m_month);
@@ -71,6 +74,24 @@ void UsageMonitorBase::applyCachedResult(const TokenRefreshResult &cached) {
     m_lastRefresh = cached.refreshedAt;
     m_configured = !m_lastRefresh.isEmpty();
     emit dataChanged();
+}
+
+bool UsageMonitorBase::applyRangeSlice(int days) {
+    if (!m_configured) {
+        return false;
+    }
+    const auto it = m_rangeSlices.constFind(days);
+    if (it == m_rangeSlices.constEnd() || m_fullDailyUsage.isEmpty()) {
+        return false;
+    }
+    m_lastDaysWindow = it->lastDays;
+    m_lastDaysSplit = splitMap(m_lastDaysWindow);
+    m_monthModels = it->monthModels;
+    m_monthSources = it->monthSources;
+    const qsizetype totalDays = m_fullDailyUsage.size();
+    const qsizetype take = qMin<qsizetype>(days, totalDays);
+    m_dailyUsage = m_fullDailyUsage.mid(totalDays - take, take);
+    return true;
 }
 
 void UsageMonitorBase::refresh() {
@@ -93,6 +114,10 @@ void UsageMonitorBase::setLastDays(int days) {
     }
     m_lastDays = days;
     emit lastDaysChanged();
+    if (applyRangeSlice(days)) {
+        emit dataChanged();
+        return;
+    }
     refresh();
 }
 
@@ -134,13 +159,16 @@ void UsageMonitorBase::onRefreshed(const TokenRefreshResult &result) {
         m_allModels = result.allModels;
         m_monthSources = result.monthSources;
         m_dailyUsage = result.dailyUsage;
+        m_fullDailyUsage = result.fullDailyUsage;
+        m_recentConversations = result.recentConversations;
+        m_rangeSlices = result.rangeSlices;
         m_todaySplit = splitMap(result.today);
         m_weekSplit = splitMap(result.week);
         m_monthSplit = splitMap(result.month);
         m_lastDaysSplit = splitMap(result.lastDays);
         m_allSplit = splitMap(result.allTime);
         m_lastRefresh = result.refreshedAt;
-        if (m_lastDays != result.lastDaysRequested) {
+        if (m_lastDays != result.lastDaysRequested && !applyRangeSlice(m_lastDays)) {
             emit busyChanged();
             emit dataChanged();
             refresh();

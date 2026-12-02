@@ -1,16 +1,17 @@
 #include "AntigravityUsage.hpp"
 
 #include <QAtomicInteger>
+#include <QDataStream>
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMap>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
@@ -20,7 +21,9 @@
 #include <QTimeZone>
 #include <QVariant>
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -486,8 +489,109 @@ bool collectFileTurns(QSqlDatabase &db,
 struct AgDbRead {
     bool ok{false};
     qint64 trajectoryTimestamp{0};
+    qint64 lastStepTimestamp{0};
+    QString workspace;
+    QString promptSnippet;
     AgFileRows rows;
 };
+
+QString extractWorkspaceBasename(const QByteArray &blob) {
+    if (blob.isEmpty()) {
+        return {};
+    }
+    std::vector<ProtoField> top;
+    if (!parseMessage(blob, top)) {
+        return {};
+    }
+    const ProtoField *inner = findField(top, 1, 2);
+    if (!inner) {
+        return {};
+    }
+    std::vector<ProtoField> fields;
+    if (!parseMessage(inner->bytes, fields)) {
+        return {};
+    }
+    const ProtoField *uri = findField(fields, 1, 2);
+    if (!uri || uri->bytes.isEmpty()) {
+        return {};
+    }
+    QString path = QString::fromUtf8(uri->bytes).trimmed();
+    if (path.startsWith(QStringLiteral("file://"))) {
+        path = path.mid(7);
+    }
+    while (path.endsWith(u'/') && path.size() > 1) {
+        path.chop(1);
+    }
+    const int slash = path.lastIndexOf(u'/');
+    return slash >= 0 ? path.mid(slash + 1) : path;
+}
+
+QString extractFirstPromptSnippet(const QByteArray &payload) {
+    if (payload.isEmpty()) {
+        return {};
+    }
+    std::vector<ProtoField> top;
+    if (!parseMessage(payload, top)) {
+        return {};
+    }
+    const ProtoField *userInput = findField(top, 19, 2);
+    if (!userInput) {
+        return {};
+    }
+    std::vector<ProtoField> fields;
+    if (!parseMessage(userInput->bytes, fields)) {
+        return {};
+    }
+    QString text;
+    if (const ProtoField *raw = findField(fields, 2, 2); raw && !raw->bytes.isEmpty()) {
+        text = QString::fromUtf8(raw->bytes);
+    } else if (const ProtoField *chunk = findField(fields, 3, 2); chunk && !chunk->bytes.isEmpty()) {
+        std::vector<ProtoField> chunkFields;
+        if (parseMessage(chunk->bytes, chunkFields)) {
+            if (const ProtoField *part = findField(chunkFields, 1, 2); part && !part->bytes.isEmpty()) {
+                text = QString::fromUtf8(part->bytes);
+            }
+        }
+    }
+    text = text.simplified();
+    if (text.size() > 80) {
+        text = text.left(77).trimmed() + QStringLiteral("...");
+    }
+    return text;
+}
+
+void readConversationMeta(QSqlDatabase &db, bool hasSteps, QString &workspace, QString &promptSnippet, qint64 &lastStepTimestamp) {
+    {
+        QSqlQuery q(db);
+        q.setForwardOnly(true);
+        if (q.exec(QStringLiteral("SELECT data FROM trajectory_metadata_blob LIMIT 1")) && q.next()) {
+            workspace = extractWorkspaceBasename(q.value(0).toByteArray());
+        }
+    }
+    if (hasSteps) {
+        {
+            QSqlQuery q(db);
+            q.setForwardOnly(true);
+            if (q.exec(QStringLiteral("SELECT step_payload FROM steps WHERE step_type = 14 AND step_payload IS NOT NULL ORDER BY idx LIMIT 1")) && q.next()) {
+                promptSnippet = extractFirstPromptSnippet(q.value(0).toByteArray());
+            }
+        }
+        {
+            QSqlQuery q(db);
+            q.setForwardOnly(true);
+            if (q.exec(QStringLiteral("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx DESC LIMIT 1")) && q.next()) {
+                std::vector<ProtoField> fields;
+                if (parseMessage(q.value(0).toByteArray(), fields)) {
+                    const ProtoField *ts = findField(fields, 8, 2);
+                    if (!ts) ts = findField(fields, 1, 2);
+                    if (ts) {
+                        lastStepTimestamp = parseProtoTimestamp(ts->bytes);
+                    }
+                }
+            }
+        }
+    }
+}
 
 // Owns the whole connection lifetime so callers never hold a QSqlDatabase while
 // removeDatabase() runs. Qt warns and disables the connection if any handle is
@@ -509,12 +613,18 @@ AgDbRead readAgRows(const QString &path,
         if (!db.open()) {
             *error = db.lastError().text();
         } else {
+            {
+                QSqlQuery pragma(db);
+                pragma.exec(QStringLiteral("PRAGMA mmap_size = 67108864"));
+                pragma.exec(QStringLiteral("PRAGMA temp_store = MEMORY"));
+            }
             bool hasGen = false;
             bool hasSteps = false;
             if (!checkAgSchema(db, hasGen, hasSteps)) {
                 *error = QStringLiteral("Unexpected conversation layout in %1").arg(path);
             } else {
                 out.trajectoryTimestamp = readTrajectoryTimestamp(db);
+                readConversationMeta(db, hasSteps, out.workspace, out.promptSnippet, out.lastStepTimestamp);
                 if (!collectFileTurns(db, sourceId, fileStem, hasGen, hasSteps, out.trajectoryTimestamp, out.rows)) {
                     *error = QStringLiteral("Could not read turns in %1").arg(path);
                 } else {
@@ -528,120 +638,195 @@ AgDbRead readAgRows(const QString &path,
     return out;
 }
 
-bool collectFromAgDb(const QString &path,
-                     const QString &sourceId,
-                     const QString &fileStem,
-                     qint64 fileTimeMs,
-                     const AgWindowBounds &bounds,
-                     const QDate &rangeStartDay,
-                     const QDate &today,
-                     AgRefreshResult *result,
-                     QMap<QString, AgTokenWindow> *monthModels,
-                     QMap<QString, AgTokenWindow> *allModels,
-                     QMap<QString, AgTokenWindow> *monthSources,
-                     QMap<QDate, AgTokenWindow> *dailyMap,
-                     QMap<QPair<QDate, QString>, AgTokenWindow> *dailyModels,
-                     QSet<QString> *seen,
-                     QString *error) {
-    const AgDbRead dbRead = readAgRows(path, sourceId, fileStem, error);
-    if (!dbRead.ok) {
-        return false;
+struct CachedTurn {
+    QString dedupeKey;
+    QString model;
+    qint64 timestampMs{0};
+    qlonglong input{0};
+    qlonglong output{0};
+    qlonglong cacheRead{0};
+    qlonglong reasoning{0};
+};
+
+struct CachedFileEntry {
+    qint64 mtimeMs{0};
+    qint64 fileSize{0};
+    qint64 trajectoryTimestamp{0};
+    qint64 lastStepTimestamp{0};
+    qlonglong skipped{0};
+    QString workspace;
+    QString promptSnippet;
+    QList<CachedTurn> turns;
+};
+
+constexpr quint32 kAgFileCacheMagic = 0x41474633; // "AGF3"
+
+QHash<QString, CachedFileEntry> loadAgFileCache(const QString &filePath) {
+    QHash<QString, CachedFileEntry> cache;
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return cache;
     }
-    const qint64 trajectoryTimestamp = dbRead.trajectoryTimestamp;
+    QDataStream in(&file);
+    in.setVersion(QDataStream::Qt_6_5);
+    quint32 magic = 0;
+    quint32 count = 0;
+    in >> magic >> count;
+    if (in.status() != QDataStream::Ok || magic != kAgFileCacheMagic || count > 200000) {
+        return cache;
+    }
+    cache.reserve(static_cast<qsizetype>(count));
+    for (quint32 i = 0; i < count; ++i) {
+        QString key;
+        CachedFileEntry entry;
+        quint32 turnCount = 0;
+        in >> key >> entry.mtimeMs >> entry.fileSize >> entry.trajectoryTimestamp >> entry.lastStepTimestamp >> entry.skipped >> entry.workspace >> entry.promptSnippet >> turnCount;
+        if (in.status() != QDataStream::Ok || turnCount > 100000) {
+            cache.clear();
+            return cache;
+        }
+        entry.turns.reserve(static_cast<qsizetype>(turnCount));
+        for (quint32 t = 0; t < turnCount; ++t) {
+            CachedTurn ct;
+            in >> ct.dedupeKey >> ct.model >> ct.timestampMs >> ct.input >> ct.output >> ct.cacheRead >> ct.reasoning;
+            entry.turns.append(std::move(ct));
+        }
+        if (in.status() != QDataStream::Ok) {
+            cache.clear();
+            return cache;
+        }
+        cache.insert(key, std::move(entry));
+    }
+    return cache;
+}
+
+void saveAgFileCache(const QString &filePath, const QHash<QString, CachedFileEntry> &cache) {
+    const int slash = filePath.lastIndexOf(u'/');
+    if (slash > 0 && !QDir().mkpath(filePath.left(slash))) {
+        return;
+    }
+    QSaveFile file(filePath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return;
+    }
+    QDataStream out(&file);
+    out.setVersion(QDataStream::Qt_6_5);
+    out << kAgFileCacheMagic << static_cast<quint32>(cache.size());
+    for (auto it = cache.constBegin(); it != cache.constEnd(); ++it) {
+        const CachedFileEntry &entry = it.value();
+        out << it.key() << entry.mtimeMs << entry.fileSize << entry.trajectoryTimestamp << entry.lastStepTimestamp << entry.skipped
+            << entry.workspace << entry.promptSnippet
+            << static_cast<quint32>(entry.turns.size());
+        for (const CachedTurn &ct : entry.turns) {
+            out << ct.dedupeKey << ct.model << ct.timestampMs << ct.input << ct.output << ct.cacheRead << ct.reasoning;
+        }
+    }
+    file.commit();
+}
+
+CachedFileEntry buildCachedEntryFromDb(const QString &path,
+                                       const QString &sourceId,
+                                       const QString &fileStem,
+                                       qint64 mtimeMs,
+                                       qint64 fileSize,
+                                       bool *ok,
+                                       QString *error) {
+    CachedFileEntry entry;
+    entry.mtimeMs = mtimeMs;
+    entry.fileSize = fileSize;
+    const AgDbRead dbRead = readAgRows(path, sourceId, fileStem, error);
+    *ok = dbRead.ok;
+    if (!dbRead.ok) {
+        return entry;
+    }
+    entry.trajectoryTimestamp = dbRead.trajectoryTimestamp;
+    entry.lastStepTimestamp = dbRead.lastStepTimestamp;
+    entry.skipped = dbRead.rows.skipped;
+    entry.workspace = dbRead.workspace;
+    entry.promptSnippet = dbRead.promptSnippet;
+
     const AgFileRows &rows = dbRead.rows;
-    result->rowsSkipped += rows.skipped;
-
-        QMap<QString, AgTurn> fileTurns;
-        for (int i = 0; i < rows.turns.size(); ++i) {
-            const QString &key = rows.dedupeKeys.at(i);
-            const AgTurn &turn = rows.turns.at(i);
-            auto it = fileTurns.find(key);
-            if (it == fileTurns.end()) {
-                fileTurns.insert(key, turn);
-            } else {
-                AgTurn &existing = it.value();
-                existing.input = std::max(existing.input, turn.input);
-                existing.output = std::max(existing.output, turn.output);
-                existing.cacheRead = std::max(existing.cacheRead, turn.cacheRead);
-                existing.reasoning = std::max(existing.reasoning, turn.reasoning);
-                if (existing.model.isEmpty() || existing.model == QStringLiteral("(unknown)")) {
-                    existing.model = turn.model;
-                }
-                if (existing.timestampMs == 0 && turn.timestampMs > 0) {
-                    existing.timestampMs = turn.timestampMs;
-                }
+    QHash<QString, qsizetype> keyToIndex;
+    keyToIndex.reserve(rows.turns.size());
+    entry.turns.reserve(rows.turns.size());
+    for (int i = 0; i < rows.turns.size(); ++i) {
+        const QString &key = rows.dedupeKeys.at(i);
+        const AgTurn &turn = rows.turns.at(i);
+        const auto found = keyToIndex.constFind(key);
+        if (found == keyToIndex.constEnd()) {
+            keyToIndex.insert(key, entry.turns.size());
+            CachedTurn ct;
+            ct.dedupeKey = key;
+            ct.model = turn.model;
+            ct.timestampMs = turn.timestampMs;
+            ct.input = turn.input;
+            ct.output = turn.output;
+            ct.cacheRead = turn.cacheRead;
+            ct.reasoning = turn.reasoning;
+            entry.turns.append(std::move(ct));
+        } else {
+            CachedTurn &existing = entry.turns[found.value()];
+            existing.input = std::max(existing.input, turn.input);
+            existing.output = std::max(existing.output, turn.output);
+            existing.cacheRead = std::max(existing.cacheRead, turn.cacheRead);
+            existing.reasoning = std::max(existing.reasoning, turn.reasoning);
+            if (existing.model.isEmpty() || existing.model == QStringLiteral("(unknown)")) {
+                existing.model = turn.model;
+            }
+            if (existing.timestampMs == 0 && turn.timestampMs > 0) {
+                existing.timestampMs = turn.timestampMs;
             }
         }
+    }
+    return entry;
+}
 
-        static const QTimeZone ist(QStringLiteral("Asia/Kolkata").toLatin1());
-        const QTimeZone zone = ist.isValid() ? ist : QTimeZone::systemTimeZone();
-
-        for (auto it = fileTurns.constBegin(); it != fileTurns.constEnd(); ++it) {
-            const QString &key = it.key();
-            if (seen->contains(key)) {
-                continue;
-            }
-            seen->insert(key);
-            const AgTurn &turn = it.value();
-            const qint64 actualTimeMs = turn.timestampMs > 0 ? turn.timestampMs
-                : (trajectoryTimestamp > 0 ? trajectoryTimestamp : fileTimeMs);
-            const bool inToday = actualTimeMs >= bounds.todayStart && actualTimeMs < bounds.end;
-            const bool inWeek = actualTimeMs >= bounds.weekStart && actualTimeMs < bounds.end;
-            const bool inLastDays = actualTimeMs >= bounds.lastDaysStart && actualTimeMs < bounds.end;
-            const bool inMonth = actualTimeMs >= bounds.monthStart && actualTimeMs < bounds.end;
-            const QDate fileDay = QDateTime::fromMSecsSinceEpoch(actualTimeMs, zone).date();
-            const bool inDaily = fileDay >= rangeStartDay && fileDay <= today;
-
-            auto addTo = [&](AgTokenWindow &window) {
-                window.input += turn.input;
-                window.output += turn.output;
-                window.cacheRead += turn.cacheRead;
-                window.reasoning += turn.reasoning;
-            };
-            if (inToday) {
-                addTo(result->today);
-            }
-            if (inWeek) {
-                addTo(result->week);
-            }
-            if (inLastDays) {
-                addTo(result->lastDays);
-                (*monthModels)[turn.model].input += turn.input;
-                (*monthModels)[turn.model].output += turn.output;
-                (*monthModels)[turn.model].cacheRead += turn.cacheRead;
-                (*monthModels)[turn.model].reasoning += turn.reasoning;
-                (*monthSources)[sourceId].input += turn.input;
-                (*monthSources)[sourceId].output += turn.output;
-                (*monthSources)[sourceId].cacheRead += turn.cacheRead;
-                (*monthSources)[sourceId].reasoning += turn.reasoning;
-            }
-            if (inDaily) {
-                AgTokenWindow &dw = (*dailyMap)[fileDay];
-                dw.input += turn.input;
-                dw.output += turn.output;
-                dw.cacheRead += turn.cacheRead;
-                dw.reasoning += turn.reasoning;
-                const QString model = turn.model.isEmpty() ? QStringLiteral("(unknown)") : turn.model;
-                AgTokenWindow &modelWindow = (*dailyModels)[qMakePair(fileDay, model)];
-                modelWindow.input += turn.input;
-                modelWindow.output += turn.output;
-                modelWindow.cacheRead += turn.cacheRead;
-                modelWindow.reasoning += turn.reasoning;
-            }
-            if (inMonth) {
-                addTo(result->month);
-            }
-            if (actualTimeMs <= bounds.end) {
-                addTo(result->allTime);
-                if (allModels && !turn.model.isEmpty() && turn.model != QStringLiteral("(unknown)")) {
-                    (*allModels)[turn.model].input += turn.input;
-                    (*allModels)[turn.model].output += turn.output;
-                    (*allModels)[turn.model].cacheRead += turn.cacheRead;
-                    (*allModels)[turn.model].reasoning += turn.reasoning;
-                }
-            }
+QVariantList buildRankedAgModels(const QHash<QString, AgTokenWindow> &map) {
+    std::vector<std::pair<QString, AgTokenWindow>> list;
+    list.reserve(map.size());
+    for (auto it = map.constBegin(); it != map.constEnd(); ++it) {
+        if (it.value().total() > 0) {
+            list.emplace_back(it.key(), it.value());
         }
-    return true;
+    }
+    std::sort(list.begin(), list.end(), [](const auto &left, const auto &right) {
+        return left.second.total() > right.second.total();
+    });
+    QVariantList out;
+    out.reserve(static_cast<qsizetype>(list.size()));
+    for (const auto &entry : list) {
+        QVariantMap item;
+        item.insert(QStringLiteral("name"), entry.first);
+        item.insert(QStringLiteral("tokens"), entry.second.total());
+        item.insert(QStringLiteral("input"), entry.second.input);
+        item.insert(QStringLiteral("output"), entry.second.output);
+        item.insert(QStringLiteral("cacheRead"), entry.second.cacheRead);
+        item.insert(QStringLiteral("reasoning"), entry.second.reasoning);
+        out.append(item);
+    }
+    return out;
+}
+
+QVariantList buildRankedAgSources(const QHash<QString, AgTokenWindow> &map) {
+    std::vector<std::pair<QString, AgTokenWindow>> list;
+    list.reserve(map.size());
+    for (auto it = map.constBegin(); it != map.constEnd(); ++it) {
+        if (it.value().total() > 0) {
+            list.emplace_back(it.key(), it.value());
+        }
+    }
+    std::sort(list.begin(), list.end(), [](const auto &left, const auto &right) {
+        return left.second.total() > right.second.total();
+    });
+    QVariantList out;
+    out.reserve(static_cast<qsizetype>(list.size()));
+    for (const auto &entry : list) {
+        QVariantMap item;
+        item.insert(QStringLiteral("name"), entry.first);
+        item.insert(QStringLiteral("tokens"), entry.second.total());
+        out.append(item);
+    }
+    return out;
 }
 
 struct AgRoot {
@@ -695,9 +880,6 @@ QStringList discoverAgRoots() {
 AgRefreshResult collectAgUsage(const AgWindowBounds &bounds, int lastDays) {
     AgRefreshResult result;
     result.lastDaysRequested = clampAgLastDays(lastDays);
-    AgWindowBounds rollingBounds = bounds;
-    rollingBounds.lastDaysStart =
-        bounds.end - qint64(result.lastDaysRequested) * 24 * 60 * 60 * 1000;
     const QStringList roots = discoverAgRoots();
     for (const QString &root : roots) {
         if (QDir(root).exists()) {
@@ -713,21 +895,34 @@ AgRefreshResult collectAgUsage(const AgWindowBounds &bounds, int lastDays) {
     static const QTimeZone ist(QStringLiteral("Asia/Kolkata").toLatin1());
     const QTimeZone zone = ist.isValid() ? ist : QTimeZone::systemTimeZone();
     const QDate today = QDateTime::currentDateTimeUtc().toTimeZone(zone).date();
-    const QDate rangeStartDay = today.addDays(-(result.lastDaysRequested - 1));
+    const int maxDailyDays = qMax(365, result.lastDaysRequested);
+    const QDate fullStartDay = today.addDays(-(maxDailyDays - 1));
 
-    QMap<QString, AgTokenWindow> monthModels;
-    QMap<QString, AgTokenWindow> allModels;
-    QMap<QString, AgTokenWindow> monthSources;
-    QMap<QDate, AgTokenWindow> dailyMap;
-    QMap<QPair<QDate, QString>, AgTokenWindow> dailyModels;
-    QSet<QString> seen;
-    // Canonical paths guard against the same file reached through a symlink
-    // (the T3 skills symlink is one such case) being counted twice.
+    QList<int> rangeDays{10, 30, 90, 180, 365};
+    if (!rangeDays.contains(result.lastDaysRequested)) {
+        rangeDays.append(result.lastDaysRequested);
+    }
+    QList<qint64> rangeStartMs;
+    rangeStartMs.reserve(rangeDays.size());
+    for (int d : rangeDays) {
+        rangeStartMs.append(bounds.end - qint64(d) * 24 * 60 * 60 * 1000);
+    }
+
+    struct AgFileTask {
+        QString path;
+        QString canonical;
+        QString sourceId;
+        QString fileStem;
+        qint64 mtimeMs{0};
+        qint64 fileSize{0};
+        qint64 clampedMtimeMs{0};
+        qsizetype cacheMissIdx{-1};
+        CachedFileEntry entry;
+    };
+
+    QVector<AgFileTask> tasks;
     QSet<QString> visitedFiles;
-    int readable = 0;
-    QString firstError;
     for (const QString &root : result.roots) {
-        const QFileInfo rootInfo(root);
         const QString sourceId =
             root.contains(QStringLiteral("antigravity-cli")) && !root.contains(QStringLiteral("antigravity-acp"))
             ? QStringLiteral("cli")
@@ -737,7 +932,6 @@ AgRefreshResult collectAgUsage(const AgWindowBounds &bounds, int lastDays) {
                         QStringList{QStringLiteral("*.db")},
                         QDir::Files | QDir::Readable,
                         QDirIterator::NoIteratorFlags);
-        Q_UNUSED(rootInfo);
         while (it.hasNext()) {
             const QString path = it.next();
             const QFileInfo info(path);
@@ -756,90 +950,231 @@ AgRefreshResult collectAgUsage(const AgWindowBounds &bounds, int lastDays) {
                 continue;
             }
             visitedFiles.insert(canonical);
-            qint64 mtime = info.lastModified().toMSecsSinceEpoch();
-            if (mtime > bounds.end) {
-                mtime = bounds.end;
-            }
-            QString error;
-            if (collectFromAgDb(path,
-                                sourceId,
-                                info.completeBaseName(),
-                                mtime,
-                                rollingBounds,
-                                rangeStartDay,
-                                today,
-                                &result,
-                                &monthModels,
-                                &allModels,
-                                &monthSources,
-                                &dailyMap,
-                                &dailyModels,
-                                &seen,
-                                &error)) {
-                ++readable;
-                ++result.filesScanned;
-            } else if (firstError.isEmpty()) {
-                firstError = error;
-            }
+            const QFileInfo walInfo(path + QStringLiteral("-wal"));
+            const qint64 dbMtime = info.lastModified().toMSecsSinceEpoch();
+            const qint64 walMtime = walInfo.exists() ? walInfo.lastModified().toMSecsSinceEpoch() : 0;
+            const qint64 rawMtime = qMax(dbMtime, walMtime);
+            const qint64 totalSize = info.size() + (walInfo.exists() ? walInfo.size() : 0);
+            AgFileTask task;
+            task.path = path;
+            task.canonical = canonical;
+            task.sourceId = sourceId;
+            task.fileStem = info.completeBaseName();
+            task.mtimeMs = rawMtime;
+            task.fileSize = totalSize;
+            task.clampedMtimeMs = qMin(rawMtime, bounds.end);
+            tasks.append(std::move(task));
         }
     }
+
+    const QString fileCachePath = resolveUsageCachePath(QStringLiteral("quick-shell/antigravity-files-v1.dat"));
+    QHash<QString, CachedFileEntry> fileCache = loadAgFileCache(fileCachePath);
+
+    QVector<qsizetype> missIndices;
+    for (qsizetype i = 0; i < tasks.size(); ++i) {
+        const auto cachedIt = fileCache.constFind(tasks[i].canonical);
+        if (cachedIt != fileCache.constEnd()
+            && cachedIt->mtimeMs == tasks[i].mtimeMs
+            && cachedIt->fileSize == tasks[i].fileSize) {
+            tasks[i].entry = *cachedIt;
+        } else {
+            tasks[i].cacheMissIdx = missIndices.size();
+            missIndices.append(i);
+        }
+    }
+
+    QVector<bool> missOk(missIndices.size(), false);
+    QVector<QString> missErrors(missIndices.size());
+    if (!missIndices.isEmpty()) {
+        const unsigned hw = std::thread::hardware_concurrency();
+        const size_t threadCount = std::min<size_t>(
+            static_cast<size_t>(missIndices.size()),
+            std::max<size_t>(1, std::min<size_t>(8, hw == 0 ? 4 : hw)));
+        std::atomic<size_t> nextWork{0};
+        std::vector<std::thread> workers;
+        workers.reserve(threadCount);
+        for (size_t t = 0; t < threadCount; ++t) {
+            workers.emplace_back([&]() {
+                while (true) {
+                    const size_t idx = nextWork.fetch_add(1, std::memory_order_relaxed);
+                    if (idx >= static_cast<size_t>(missIndices.size())) {
+                        break;
+                    }
+                    AgFileTask &task = tasks[missIndices[static_cast<qsizetype>(idx)]];
+                    bool ok = false;
+                    QString err;
+                    task.entry = buildCachedEntryFromDb(task.path,
+                                                        task.sourceId,
+                                                        task.fileStem,
+                                                        task.mtimeMs,
+                                                        task.fileSize,
+                                                        &ok,
+                                                        &err);
+                    missOk[static_cast<qsizetype>(idx)] = ok;
+                    missErrors[static_cast<qsizetype>(idx)] = std::move(err);
+                }
+            });
+        }
+        for (auto &w : workers) {
+            w.join();
+        }
+    }
+
+    QHash<int, AgTokenWindow> rangeWindows;
+    QHash<int, QHash<QString, AgTokenWindow>> rangeModels;
+    QHash<int, QHash<QString, AgTokenWindow>> rangeSources;
+    QHash<QString, AgTokenWindow> allModels;
+    QHash<QDate, AgTokenWindow> dailyMap;
+    QHash<QPair<QDate, QString>, AgTokenWindow> dailyModels;
+    QSet<QString> seen;
+    seen.reserve(tasks.size() * 6);
+
+    struct AgConversationSummary {
+        QString id;
+        QString title;
+        QString workspace;
+        QString subSource;
+        QString model;
+        qint64 timestampMs = 0;
+        AgTokenWindow window;
+    };
+    QList<AgConversationSummary> recentConversations;
+
+    int readable = 0;
+    QString firstError;
+    bool cacheDirty = !missIndices.isEmpty() || fileCache.size() != tasks.size();
+
+    for (qsizetype i = 0; i < tasks.size(); ++i) {
+        const AgFileTask &task = tasks[i];
+        if (task.cacheMissIdx >= 0) {
+            if (!missOk[task.cacheMissIdx]) {
+                if (firstError.isEmpty()) {
+                    firstError = missErrors[task.cacheMissIdx];
+                }
+                continue;
+            }
+            fileCache.insert(task.canonical, task.entry);
+        }
+
+        ++readable;
+        ++result.filesScanned;
+        result.rowsSkipped += task.entry.skipped;
+        const qint64 trajectoryTimestamp = task.entry.trajectoryTimestamp;
+
+        AgTokenWindow convWindow;
+        qint64 convLastMs = qMin(task.entry.lastStepTimestamp, bounds.end);
+        QString convModel;
+
+        for (const CachedTurn &turn : task.entry.turns) {
+            if (seen.contains(turn.dedupeKey)) {
+                continue;
+            }
+            seen.insert(turn.dedupeKey);
+            const qint64 actualTimeMs = turn.timestampMs > 0
+                ? turn.timestampMs
+                : (trajectoryTimestamp > 0 ? trajectoryTimestamp : task.clampedMtimeMs);
+
+            auto addTo = [&](AgTokenWindow &window) {
+                window.input += turn.input;
+                window.output += turn.output;
+                window.cacheRead += turn.cacheRead;
+                window.reasoning += turn.reasoning;
+            };
+
+            if (actualTimeMs <= bounds.end) {
+                addTo(convWindow);
+                if (actualTimeMs > convLastMs) {
+                    convLastMs = actualTimeMs;
+                }
+                if (!turn.model.isEmpty() && turn.model != QStringLiteral("(unknown)")) {
+                    convModel = turn.model;
+                }
+            }
+
+            if (actualTimeMs >= bounds.todayStart && actualTimeMs < bounds.end) {
+                addTo(result.today);
+            }
+            if (actualTimeMs >= bounds.weekStart && actualTimeMs < bounds.end) {
+                addTo(result.week);
+            }
+            if (actualTimeMs >= bounds.monthStart && actualTimeMs < bounds.end) {
+                addTo(result.month);
+            }
+            if (actualTimeMs <= bounds.end) {
+                addTo(result.allTime);
+                if (!turn.model.isEmpty() && turn.model != QStringLiteral("(unknown)")) {
+                    addTo(allModels[turn.model]);
+                }
+            }
+
+            if (actualTimeMs < bounds.end) {
+                for (int r = 0; r < rangeDays.size(); ++r) {
+                    if (actualTimeMs >= rangeStartMs.at(r)) {
+                        const int d = rangeDays.at(r);
+                        addTo(rangeWindows[d]);
+                        addTo(rangeModels[d][turn.model]);
+                        addTo(rangeSources[d][task.sourceId]);
+                    }
+                }
+            }
+
+            const QDate fileDay = QDateTime::fromMSecsSinceEpoch(actualTimeMs, zone).date();
+            if (fileDay >= fullStartDay && fileDay <= today) {
+                addTo(dailyMap[fileDay]);
+                const QString model = turn.model.isEmpty() ? QStringLiteral("(unknown)") : turn.model;
+                addTo(dailyModels[qMakePair(fileDay, model)]);
+            }
+        }
+
+        if (convWindow.total() > 0 && convLastMs > 0) {
+            AgConversationSummary conv;
+            conv.id = task.fileStem;
+            conv.workspace = task.entry.workspace;
+            conv.subSource = task.sourceId;
+            conv.model = convModel;
+            conv.timestampMs = convLastMs;
+            conv.window = convWindow;
+            if (!task.entry.workspace.isEmpty() && !task.entry.promptSnippet.isEmpty()) {
+                conv.title = task.entry.workspace + QStringLiteral(": ") + task.entry.promptSnippet;
+            } else if (!task.entry.promptSnippet.isEmpty()) {
+                conv.title = task.entry.promptSnippet;
+            } else if (!task.entry.workspace.isEmpty()) {
+                conv.title = task.entry.workspace + QStringLiteral(" (") + task.fileStem.left(8) + QStringLiteral(")");
+            } else {
+                conv.title = task.fileStem.left(8);
+            }
+            recentConversations.append(std::move(conv));
+        }
+    }
+
     if (readable == 0) {
         result.error = firstError.isEmpty()
             ? QStringLiteral("Could not read Antigravity conversations")
             : firstError;
         return result;
     }
-    auto ranked = [](QMap<QString, AgTokenWindow> &map) {
-        std::vector<std::pair<QString, AgTokenWindow>> list(map.keyValueBegin(),
-                                                            map.keyValueEnd());
-        list.erase(std::remove_if(list.begin(),
-                                  list.end(),
-                                  [](const auto &entry) { return entry.second.total() <= 0; }),
-                   list.end());
-        std::sort(list.begin(), list.end(), [](const auto &left, const auto &right) {\
-            return left.second.total() > right.second.total();
-        });
-        return list;
-    };
-    auto models = ranked(monthModels);
-    QVariantList modelItems;
-    for (const auto &entry : models) {
-        QVariantMap item;
-        item.insert(QStringLiteral("name"), entry.first);
-        item.insert(QStringLiteral("tokens"), entry.second.total());
-        item.insert(QStringLiteral("input"), entry.second.input);
-        item.insert(QStringLiteral("output"), entry.second.output);
-        item.insert(QStringLiteral("cacheRead"), entry.second.cacheRead);
-        item.insert(QStringLiteral("reasoning"), entry.second.reasoning);
-        modelItems.append(item);
-    }
-    result.monthModels = modelItems;
 
-    auto allModelsRanked = ranked(allModels);
-    QVariantList allModelItems;
-    for (const auto &entry : allModelsRanked) {
-        QVariantMap item;
-        item.insert(QStringLiteral("name"), entry.first);
-        item.insert(QStringLiteral("tokens"), entry.second.total());
-        item.insert(QStringLiteral("input"), entry.second.input);
-        item.insert(QStringLiteral("output"), entry.second.output);
-        item.insert(QStringLiteral("cacheRead"), entry.second.cacheRead);
-        item.insert(QStringLiteral("reasoning"), entry.second.reasoning);
-        allModelItems.append(item);
+    if (cacheDirty) {
+        saveAgFileCache(fileCachePath, fileCache);
     }
-    result.allModels = allModelItems;
-    QVariantList sourceItems;
-    for (const auto &entry : ranked(monthSources)) {
-        QVariantMap item;
-        item.insert(QStringLiteral("name"), entry.first);
-        item.insert(QStringLiteral("tokens"), entry.second.total());
-        sourceItems.append(item);
-    }
-    result.monthSources = sourceItems;
 
-    QVariantList dailyList;
-    for (int d = 0; d < result.lastDaysRequested; ++d) {
-        const QDate day = rangeStartDay.addDays(d);
+    result.lastDays = rangeWindows.value(result.lastDaysRequested);
+    result.monthModels = buildRankedAgModels(rangeModels.value(result.lastDaysRequested));
+    result.allModels = buildRankedAgModels(allModels);
+    result.monthSources = buildRankedAgSources(rangeSources.value(result.lastDaysRequested));
+
+    for (int d : rangeDays) {
+        WindowSlice slice;
+        slice.lastDays = rangeWindows.value(d);
+        slice.monthModels = buildRankedAgModels(rangeModels.value(d));
+        slice.monthSources = buildRankedAgSources(rangeSources.value(d));
+        result.rangeSlices.insert(d, std::move(slice));
+    }
+
+    QVariantList fullDailyList;
+    fullDailyList.reserve(maxDailyDays);
+    for (int d = 0; d < maxDailyDays; ++d) {
+        const QDate day = fullStartDay.addDays(d);
         const QString dayKey = day.toString(QStringLiteral("yyyy-MM-dd"));
         const AgTokenWindow window = dailyMap.value(day);
         QVariantMap point;
@@ -852,11 +1187,13 @@ AgRefreshResult collectAgUsage(const AgWindowBounds &bounds, int lastDays) {
         point.insert(QStringLiteral("output"), window.output);
         point.insert(QStringLiteral("cacheRead"), window.cacheRead);
         point.insert(QStringLiteral("reasoning"), window.reasoning);
-        dailyList.append(point);
+        fullDailyList.append(point);
     }
-    result.dailyUsage = dailyList;
+    result.fullDailyUsage = fullDailyList;
+    result.dailyUsage = fullDailyList.mid(maxDailyDays - result.lastDaysRequested, result.lastDaysRequested);
 
     QVariantList dailyModelList;
+    dailyModelList.reserve(dailyModels.size());
     for (auto it = dailyModels.constBegin(); it != dailyModels.constEnd(); ++it) {
         QVariantMap item;
         item.insert(QStringLiteral("date"), it.key().first.toString(QStringLiteral("yyyy-MM-dd")));
@@ -869,6 +1206,34 @@ AgRefreshResult collectAgUsage(const AgWindowBounds &bounds, int lastDays) {
         dailyModelList.append(item);
     }
     result.dailyModelUsage = dailyModelList;
+
+    std::sort(recentConversations.begin(), recentConversations.end(), [](const auto &a, const auto &b) {
+        return a.timestampMs > b.timestampMs;
+    });
+    if (recentConversations.size() > 20) {
+        recentConversations.resize(20);
+    }
+    QVariantList recentList;
+    recentList.reserve(recentConversations.size());
+    for (const AgConversationSummary &conv : recentConversations) {
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), conv.id);
+        item.insert(QStringLiteral("title"), conv.title);
+        item.insert(QStringLiteral("workspace"), conv.workspace);
+        item.insert(QStringLiteral("source"), QStringLiteral("agy"));
+        item.insert(QStringLiteral("subSource"), conv.subSource);
+        item.insert(QStringLiteral("model"), conv.model);
+        item.insert(QStringLiteral("timestampMs"), conv.timestampMs);
+        item.insert(QStringLiteral("tokens"), conv.window.total());
+        item.insert(QStringLiteral("input"), conv.window.input);
+        item.insert(QStringLiteral("output"), conv.window.output);
+        item.insert(QStringLiteral("cacheRead"), conv.window.cacheRead);
+        item.insert(QStringLiteral("cacheWrite"), conv.window.cacheWrite);
+        item.insert(QStringLiteral("reasoning"), conv.window.reasoning);
+        item.insert(QStringLiteral("cost"), 0.0);
+        recentList.append(item);
+    }
+    result.recentConversations = recentList;
 
     result.ok = true;
     result.refreshedAt = agRefreshedAtIst();

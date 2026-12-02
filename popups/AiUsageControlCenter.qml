@@ -53,6 +53,21 @@ Item {
     }
   }
 
+  function daysToMonths(d: int): int {
+    switch (d) {
+      case 30: return 1;
+      case 90: return 3;
+      case 180: return 6;
+      case 365: return 12;
+      default: return 1;
+    }
+  }
+
+  function selectMonths(m: int): void {
+    root.selectedMonths = m;
+    root.syncRange();
+  }
+
   function syncRange(): void {
     const days = root.monthsToDays(root.selectedMonths);
     if (root.ocMonitor && root.ocMonitor.lastDays !== undefined && root.ocMonitor.lastDays !== days)
@@ -64,10 +79,11 @@ Item {
   function hideTip(): void {
   }
 
-  onSelectedMonthsChanged: root.syncRange()
-  onOcMonitorChanged: root.syncRange()
-  onAgyMonitorChanged: root.syncRange()
-  Component.onCompleted: root.syncRange()
+  Component.onCompleted: {
+    if (root.ocMonitor && root.ocMonitor.lastDays !== undefined) {
+      root.selectedMonths = root.daysToMonths(root.ocMonitor.lastDays);
+    }
+  }
 
   implicitWidth: Theme.popupWidthMd
   implicitHeight: 620
@@ -120,6 +136,42 @@ Item {
     return { name: s.name, tokens: root.agyMonitor.compact(s.tokens), raw: s.tokens };
   })
   readonly property double maxAgySourceTokens: (root.agySourceRows.length > 0 && root.agySourceRows[0].raw > 0) ? root.agySourceRows[0].raw : 1
+
+  readonly property var recentConversations: {
+    const tick = root.pricing ? root.pricing.modelCount : 0;
+    const ocList = (root.ocMonitor && root.ocMonitor.recentConversations) ? root.ocMonitor.recentConversations : [];
+    const agyList = (root.agyMonitor && root.agyMonitor.recentConversations) ? root.agyMonitor.recentConversations : [];
+    const combined = [];
+    const appendConv = function(item) {
+      let cost = item.cost || 0;
+      if (cost <= 0 && root.pricing && item.model) {
+        const hypo = root.pricing.costForModel(item.model, item.input || 0, item.output || 0, item.cacheRead || 0, item.cacheWrite || 0, item.reasoning || 0);
+        if (hypo > 0) cost = hypo;
+      }
+      combined.push({
+        id: item.id || "",
+        title: item.title || "(untitled)",
+        workspace: item.workspace || "",
+        source: item.source || "oc",
+        subSource: item.subSource || "",
+        model: item.model || "",
+        timestampMs: item.timestampMs || 0,
+        tokens: item.tokens || 0,
+        input: item.input || 0,
+        output: item.output || 0,
+        cacheRead: item.cacheRead || 0,
+        cacheWrite: item.cacheWrite || 0,
+        reasoning: item.reasoning || 0,
+        cost: cost
+      });
+    };
+    for (let i = 0; i < ocList.length; ++i) appendConv(ocList[i]);
+    for (let i = 0; i < agyList.length; ++i) appendConv(agyList[i]);
+    combined.sort(function(a, b) {
+      return (b.timestampMs || 0) - (a.timestampMs || 0);
+    });
+    return combined.slice(0, 20);
+  }
 
   property int overviewChartPeriod: 2
   property int ocChartPeriod: 2
@@ -365,7 +417,7 @@ Item {
               accessibleName: uPill.modelData + " month rolling window"
               tooltip: uPill.modelData + " month window"
               tooltipSub: "Show usage for last " + (uPill.modelData * 30) + " days"
-              onClicked: root.selectedMonths = uPill.modelData
+              onClicked: root.selectMonths(uPill.modelData)
             }
           }
         }
@@ -423,15 +475,26 @@ Item {
 
             SectionHeader {
               width: parent.width
+              visible: root.recentConversations.length > 0
+              label: "Recent conversations"
+            }
+
+            RecentConversationsCard {
+              width: parent.width
+              visible: root.recentConversations.length > 0
+              conversations: root.recentConversations
+              compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
+              moneyFn: v => root.money(v)
+            }
+
+            SectionHeader {
+              width: parent.width
               label: "Usage timeline"
             }
 
             TokenTimelineChart {
               width: parent.width
               mode: "overview"
-              rangeOptions: root.monthOptions
-              selectedRange: root.selectedMonths
-              onRangeSelected: months => root.selectedMonths = months
               primaryDaily: root.ocMonitor ? root.ocMonitor.dailyUsage : []
               secondaryDaily: root.agyMonitor ? root.agyMonitor.dailyUsage : []
               compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
@@ -537,9 +600,6 @@ Item {
               TokenTimelineChart {
                 width: parent.width
                 mode: "opencode"
-                rangeOptions: root.monthOptions
-                selectedRange: root.selectedMonths
-                onRangeSelected: months => root.selectedMonths = months
                 primaryDaily: root.ocMonitor ? root.ocMonitor.dailyUsage : []
                 compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
                 moneyFn: v => root.money(v)
@@ -632,9 +692,6 @@ Item {
               TokenTimelineChart {
                 width: parent.width
                 mode: "antigravity"
-                rangeOptions: root.monthOptions
-                selectedRange: root.selectedMonths
-                onRangeSelected: months => root.selectedMonths = months
                 primaryDaily: root.agyMonitor ? root.agyMonitor.dailyUsage : []
                 compactFn: v => root.agyMonitor ? root.agyMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
               }
