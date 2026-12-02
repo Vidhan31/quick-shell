@@ -46,10 +46,17 @@ Item {
     anchors.fill: parent
     padding: Theme.cardPaddingSm
 
-    Column {
-      id: contentCol
-      width: parent.width
-      spacing: 4
+    Flickable {
+      anchors.fill: parent
+      contentWidth: width
+      contentHeight: contentCol.height
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+
+      Column {
+        id: contentCol
+        width: parent.width
+        spacing: 4
 
       Item {
         id: headerRow
@@ -226,6 +233,7 @@ Item {
           font.pixelSize: Theme.fontBase
         }
       }
+    }
     }
   }
 }

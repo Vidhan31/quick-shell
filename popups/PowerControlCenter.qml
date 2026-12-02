@@ -74,10 +74,17 @@ Item {
     id: card
     anchors.fill: parent
 
-    Column {
-      id: bodyCol
-      width: parent.width
-      spacing: 8
+    Flickable {
+      anchors.fill: parent
+      contentWidth: width
+      contentHeight: bodyCol.height
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+
+      Column {
+        id: bodyCol
+        width: parent.width
+        spacing: 8
 
       PopupHeader {
         width: parent.width
@@ -302,6 +309,7 @@ Item {
           }
         }
       }
+    }
     }
   }
 }

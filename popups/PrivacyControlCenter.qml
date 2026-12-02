@@ -26,15 +26,20 @@ Item {
     padding: 0
   }
 
-  Column {
-    id: mainCol
+  Flickable {
     anchors {
-      top: parent.top
-      left: parent.left
-      right: parent.right
+      fill: parent
       margins: 14
     }
-    spacing: 12
+    contentWidth: width
+    contentHeight: mainCol.height
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+
+    Column {
+      id: mainCol
+      width: parent.width
+      spacing: 12
 
     Item {
       width: parent.width
@@ -184,5 +189,6 @@ Item {
       wrapMode: Text.WordWrap
       horizontalAlignment: Text.AlignHCenter
     }
+  }
   }
 }

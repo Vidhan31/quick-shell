@@ -28,6 +28,8 @@ PopupWindow {
      kills quickshell, so never advertise 0 size and do not flip visible until
      the content is ready. */
   property bool pendingOpen: false
+  property int lockedWidth: 0
+  property int lockedHeight: 0
 
   anchor.edges: isLeftAligned ? (Edges.Bottom | Edges.Left) : Edges.Bottom
   anchor.gravity: isLeftAligned ? (Edges.Bottom | Edges.Right) : Edges.Bottom
@@ -43,8 +45,14 @@ PopupWindow {
     radius: Theme.radiusCard
   }
 
-  implicitWidth: (viewLoader.item && viewLoader.item.implicitWidth > 0) ? viewLoader.item.implicitWidth : 440
-  implicitHeight: (viewLoader.item && viewLoader.item.implicitHeight > 0) ? viewLoader.item.implicitHeight : 320
+  implicitWidth: lockedWidth > 0 ? lockedWidth : 440
+  implicitHeight: lockedHeight > 0 ? lockedHeight : 320
+
+  function lockSurfaceSize(): void {
+    const item = viewLoader.item;
+    lockedWidth = (item && item.implicitWidth > 0) ? item.implicitWidth : 440;
+    lockedHeight = (item && item.implicitHeight > 0) ? item.implicitHeight : 320;
+  }
 
   onImplicitHeightChanged: {
     if (visible) {
@@ -107,6 +115,8 @@ PopupWindow {
     targetItem = null;
     currentPopup = "";
     visible = false;
+    lockedWidth = 0;
+    lockedHeight = 0;
     viewLoader.sourceComponent = null;
     host.popupClosed();
   }
@@ -140,6 +150,7 @@ PopupWindow {
       if (!reconfiguringSurface) return;
       reconfiguringSurface = false;
       if (!currentPopup || !targetItem) return;
+      lockSurfaceSize();
       visible = true;
       anchor.updateAnchor();
     });
@@ -213,6 +224,7 @@ PopupWindow {
       if (typeof viewLoader.item.syncHeight === "function") {
         viewLoader.item.syncHeight();
       }
+      lockSurfaceSize();
       visible = true;
       anchor.updateAnchor();
 
@@ -262,6 +274,8 @@ PopupWindow {
         lastClosedTime = Date.now();
         targetItem = null;
         currentPopup = "";
+        lockedWidth = 0;
+        lockedHeight = 0;
         viewLoader.sourceComponent = null;
         host.popupClosed();
       }
@@ -295,6 +309,7 @@ PopupWindow {
         if (item && typeof item.syncHeight === "function") item.syncHeight();
         if (host.pendingOpen) {
           host.pendingOpen = false;
+          host.lockSurfaceSize();
           host.visible = true;
           host.anchor.updateAnchor();
           if (host.currentPopup === "notif") {
