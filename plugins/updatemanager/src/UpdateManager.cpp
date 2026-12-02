@@ -4,37 +4,10 @@
 #include <QClipboard>
 #include <QColor>
 #include <QDateTime>
-#include <QDBusConnection>
-#include <QDBusInterface>
 #include <QGuiApplication>
 #include <QMetaObject>
-#include <QTimer>
 
 namespace qs::updatemanager {
-
-static bool isNetworkMeteredOrOffline() {
-    QDBusInterface nm(QStringLiteral("org.freedesktop.NetworkManager"),
-                      QStringLiteral("/org/freedesktop/NetworkManager"),
-                      QStringLiteral("org.freedesktop.NetworkManager"),
-                      QDBusConnection::systemBus());
-    if (nm.isValid()) {
-        const QVariant meteredVar = nm.property("Metered");
-        if (meteredVar.isValid()) {
-            uint val = meteredVar.toUInt();
-            if (val == 1 || val == 3) {
-                return true;
-            }
-        }
-        const QVariant connVar = nm.property("Connectivity");
-        if (connVar.isValid()) {
-            uint val = connVar.toUInt();
-            if (val != 4) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
 
 UpdateManager::UpdateManager(QObject *parent)
     : QObject(parent) {
@@ -60,36 +33,12 @@ UpdateManager::UpdateManager(QObject *parent)
     connect(&m_model, &UpdateModel::revisionChanged, this, &UpdateManager::modelRevisionChanged);
 
     m_workerThread.start();
-
-    // Automatic check once a day at 12:00 PM local time. Otherwise strictly manual.
-    m_dailyTimer = new QTimer(this);
-    m_dailyTimer->setSingleShot(true);
-    connect(m_dailyTimer, &QTimer::timeout, this, [this]() {
-        if (!isNetworkMeteredOrOffline()) {
-            checkForUpdates(false);
-        }
-        m_dailyTimer->start(msUntilNextNoon());
-    });
-    m_dailyTimer->start(msUntilNextNoon());
 }
 
 UpdateManager::~UpdateManager() {
-    if (m_dailyTimer) {
-        m_dailyTimer->stop();
-    }
     m_workerThread.quit();
     m_workerThread.wait();
     delete m_worker;
-}
-
-qint64 UpdateManager::msUntilNextNoon() const {
-    const QDateTime now = QDateTime::currentDateTime();
-    QDateTime noon(now.date(), QTime(12, 0, 0, 0));
-    if (now >= noon) {
-        noon = noon.addDays(1);
-    }
-    const qint64 diff = now.msecsTo(noon);
-    return std::max<qint64>(1000, diff);
 }
 
 QString UpdateManager::formattedTotalSize() const {

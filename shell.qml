@@ -619,4 +619,14 @@ ShellRoot {
       root.closeAllPopups();
     }
   }
+
+  Process {
+    id: ksplashProc
+    // --auto-start=no prevents D-Bus activating plasma_waitforname when ksplashqml isn't running (e.g. hot-reload).
+    command: ["busctl", "--user", "--auto-start=no", "call", "org.kde.KSplash", "/KSplash", "org.kde.KSplash", "setStage", "s", "desktop"]
+  }
+
+  Component.onCompleted: {
+    ksplashProc.running = true;
+  }
 }

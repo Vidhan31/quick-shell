@@ -8,9 +8,6 @@ Rectangle {
   id: root
 
   property string title: "Daily activity"
-  property var rangeOptions: [1, 3, 6, 12]
-  property int selectedRange: 1
-  signal rangeSelected(int months)
 
   function findHost(): var {
     let p = root.parent;
@@ -181,29 +178,6 @@ Rectangle {
       }
 
       Item { Layout.fillWidth: true }
-
-      Row {
-        spacing: 4
-        Repeater {
-          model: root.rangeOptions
-
-          FilterPill {
-            id: rPill
-            required property var modelData
-            required property int index
-
-            text: rPill.modelData + "m"
-            selected: rPill.modelData === root.selectedRange
-            accessibleName: rPill.modelData + " month timeline range"
-            tooltip: rPill.modelData + " month range"
-            tooltipSub: "Filter daily chart to past " + (rPill.modelData * 30) + " days"
-            onClicked: {
-              root.selectedRange = rPill.modelData;
-              root.rangeSelected(rPill.modelData);
-            }
-          }
-        }
-      }
     }
 
     RowLayout {

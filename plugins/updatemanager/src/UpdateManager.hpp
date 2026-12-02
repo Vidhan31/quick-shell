@@ -8,7 +8,6 @@
 #include <QObject>
 #include <QString>
 #include <QThread>
-#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
 namespace qs::updatemanager {
@@ -176,12 +175,10 @@ private slots:
 
 private:
     void recalculateTotals();
-    [[nodiscard]] qint64 msUntilNextNoon() const;
 
     UpdateModel m_model;
     QThread m_workerThread;
     UpdateWorker *m_worker{nullptr};
-    QTimer *m_dailyTimer{nullptr};
 
     bool m_isChecking{false};
     bool m_isDownloading{false};
