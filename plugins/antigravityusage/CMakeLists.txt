@@ -27,6 +27,16 @@ qt_add_qml_module(antigravityusage
     VERSION 1.0
     SOURCES
         ${QS_ROOT_DIR}/libs/usagemonitor/src/UsageMonitorBase.hpp
+        src/ProtobufWire.hpp
+        src/ProtobufWire.cpp
+        src/AgBlobDecoder.hpp
+        src/AgBlobDecoder.cpp
+        src/AgFileCache.hpp
+        src/AgFileCache.cpp
+        src/AgDbReader.hpp
+        src/AgDbReader.cpp
+        src/AgCollector.hpp
+        src/AgCollector.cpp
         src/AntigravityUsage.hpp
         src/AntigravityUsage.cpp
 )
@@ -49,8 +59,16 @@ target_link_libraries(antigravityusage
 
 add_executable(antigravity-probe
     src/ProbeMain.cpp
-    src/AntigravityUsage.cpp
-    src/AntigravityUsage.hpp
+    src/ProtobufWire.hpp
+    src/ProtobufWire.cpp
+    src/AgBlobDecoder.hpp
+    src/AgBlobDecoder.cpp
+    src/AgFileCache.hpp
+    src/AgFileCache.cpp
+    src/AgDbReader.hpp
+    src/AgDbReader.cpp
+    src/AgCollector.hpp
+    src/AgCollector.cpp
 )
 
 target_include_directories(antigravity-probe

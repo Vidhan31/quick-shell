@@ -1,14 +1,11 @@
 #pragma once
 
+#include "AgCollector.hpp"
 #include "UsageMonitorBase.hpp"
 
-#include <QStringList>
 #include <QtQml/qqmlregistration.h>
 
 namespace qs::plugins {
-
-QStringList discoverAgRoots();
-AgRefreshResult collectAgUsage(const AgWindowBounds &bounds, int lastDays = 10);
 
 class AntigravityUsage : public UsageMonitorBase {
     Q_OBJECT

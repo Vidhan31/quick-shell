@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QHash>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 #include <QStringList>
 #include <QTimeZone>
@@ -22,6 +23,16 @@ struct TokenWindow {
 
     [[nodiscard]] qlonglong total() const {
         return input + output + cacheRead + cacheWrite;
+    }
+
+    TokenWindow &operator+=(const TokenWindow &other) {
+        input += other.input;
+        output += other.output;
+        cacheRead += other.cacheRead;
+        cacheWrite += other.cacheWrite;
+        reasoning += other.reasoning;
+        cost += other.cost;
+        return *this;
     }
 };
 
@@ -65,17 +76,13 @@ struct TokenRefreshResult {
     QHash<int, WindowSlice> rangeSlices;
 };
 
-TokenWindowBounds computeWindowBounds();
-QString refreshedAtIst();
-QVariantMap splitMap(const TokenWindow &window);
-
-using AgTokenWindow = TokenWindow;
-using AgWindowBounds = TokenWindowBounds;
-using AgRefreshResult = TokenRefreshResult;
-
-inline AgWindowBounds computeAgWindowBounds() { return computeWindowBounds(); }
-inline QString agRefreshedAtIst() { return refreshedAtIst(); }
-inline QVariantMap agSplitMap(const AgTokenWindow &window) { return splitMap(window); }
+[[nodiscard]] QTimeZone usageTimeZone();
+[[nodiscard]] TokenWindowBounds computeWindowBounds();
+[[nodiscard]] QString refreshedAtIst();
+[[nodiscard]] QVariantMap splitMap(const TokenWindow &window);
+[[nodiscard]] int clampRequestedLastDays(int days);
+[[nodiscard]] QList<int> defaultRangeDays(int requestedDays);
+[[nodiscard]] QString directoryBasename(const QString &dirPath);
 
 } // namespace qs::plugins
 

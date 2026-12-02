@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import "../theme"
 import "../components"
 import "ai"
+import "ai/AiUsageLogic.js" as Logic
 
 Item {
   id: root
@@ -16,52 +17,15 @@ Item {
   property var barWindow: null
   property var popupWindow: null
 
-  function findHost(): var {
-    let p = root.parent;
-    while (p) {
-      if (typeof p.showTip === "function") return p;
-      if (p.barWindow && typeof p.barWindow.showTip === "function") return p.barWindow;
-      p = p.parent;
-    }
-    return null;
-  }
-
-  Component.onDestruction: {
-    const host = root.findHost();
-    if (host && typeof host.hideTip === "function") {
-      host.hideTip();
-    }
-  }
-
   signal triggerRefreshAll()
 
   property int currentTab: 0
-
-  onCurrentTabChanged: {
-  }
-
   property int selectedMonths: 1
   readonly property var monthOptions: [1, 3, 6, 12]
 
-  function monthsToDays(m: int): int {
-    switch (m) {
-      case 1: return 30;
-      case 3: return 90;
-      case 6: return 180;
-      case 12: return 365;
-      default: return m * 30;
-    }
-  }
-
-  function daysToMonths(d: int): int {
-    switch (d) {
-      case 30: return 1;
-      case 90: return 3;
-      case 180: return 6;
-      case 365: return 12;
-      default: return 1;
-    }
-  }
+  property int overviewChartPeriod: 2
+  property int ocChartPeriod: 2
+  property int agyChartPeriod: 2
 
   function selectMonths(m: int): void {
     root.selectedMonths = m;
@@ -69,19 +33,19 @@ Item {
   }
 
   function syncRange(): void {
-    const days = root.monthsToDays(root.selectedMonths);
-    if (root.ocMonitor && root.ocMonitor.lastDays !== undefined && root.ocMonitor.lastDays !== days)
-      root.ocMonitor.setLastDays(days);
-    if (root.agyMonitor && root.agyMonitor.lastDays !== undefined && root.agyMonitor.lastDays !== days)
-      root.agyMonitor.setLastDays(days);
-  }
-
-  function hideTip(): void {
+    const days = Logic.monthsToDays(root.selectedMonths);
+    const monitors = [root.ocMonitor, root.agyMonitor];
+    for (let i = 0; i < monitors.length; ++i) {
+      const mon = monitors[i];
+      if (mon && mon.lastDays !== undefined && mon.lastDays !== days) {
+        mon.setLastDays(days);
+      }
+    }
   }
 
   Component.onCompleted: {
     if (root.ocMonitor && root.ocMonitor.lastDays !== undefined) {
-      root.selectedMonths = root.daysToMonths(root.ocMonitor.lastDays);
+      root.selectedMonths = Logic.daysToMonths(root.ocMonitor.lastDays);
     }
   }
 
@@ -91,244 +55,60 @@ Item {
   readonly property bool busy: (root.ocMonitor ? root.ocMonitor.busy : false) || (root.agyMonitor ? root.agyMonitor.busy : false)
   readonly property string ocError: root.ocMonitor ? root.ocMonitor.error : ""
   readonly property string agyError: root.agyMonitor ? root.agyMonitor.error : ""
-  readonly property bool hasError: root.ocError !== "" || root.agyError !== ""
   readonly property string ocUpdated: (root.ocMonitor && root.ocMonitor.lastRefresh !== "") ? root.ocMonitor.lastRefresh : "never"
   readonly property string agyUpdated: (root.agyMonitor && root.agyMonitor.lastRefresh !== "") ? root.agyMonitor.lastRefresh : "never"
 
   function money(value: double): string {
-
-    return "$" + value.toFixed(2);
+    return Logic.formatMoney(value);
   }
 
-  readonly property var ocModelRows: root.ocMonitor === null ? [] : root.ocMonitor.monthModels.map(function (m) {
-    return {
-      name: m.name,
-      tokens: root.ocMonitor.compact(m.tokens),
-      raw: m.tokens,
-      input: m.input || 0,
-      output: m.output || 0,
-      cacheRead: m.cacheRead || 0,
-      cacheWrite: m.cacheWrite || 0,
-      reasoning: m.reasoning || 0,
-      cost: m.cost || 0,
-      src: "oc"
-    };
-  })
+  function compactWithOc(value: double): string {
+    return Logic.compactWith(root.ocMonitor, value);
+  }
 
-  readonly property var agyModelRows: root.agyMonitor === null ? [] : root.agyMonitor.monthModels.map(function (m) {
-    return {
-      name: m.name,
-      tokens: root.agyMonitor.compact(m.tokens),
-      raw: m.tokens,
-      input: m.input || 0,
-      output: m.output || 0,
-      cacheRead: m.cacheRead || 0,
-      cacheWrite: 0,
-      reasoning: m.reasoning || 0,
-      cost: 0,
-      src: "agy"
-    };
-  })
+  function compactWithAgy(value: double): string {
+    return Logic.compactWith(root.agyMonitor, value);
+  }
 
+  readonly property var ocModelRows: Logic.mapModelRows(root.ocMonitor, "oc")
+  readonly property var agyModelRows: Logic.mapModelRows(root.agyMonitor, "agy")
   readonly property var combinedModels: root.ocModelRows.concat(root.agyModelRows).slice().sort(function (a, b) { return b.raw - a.raw; })
-
-  readonly property var agySourceRows: root.agyMonitor === null ? [] : root.agyMonitor.monthSources.map(function (s) {
-    return { name: s.name, tokens: root.agyMonitor.compact(s.tokens), raw: s.tokens };
-  })
-  readonly property double maxAgySourceTokens: (root.agySourceRows.length > 0 && root.agySourceRows[0].raw > 0) ? root.agySourceRows[0].raw : 1
+  readonly property var agySourceRows: Logic.mapSourceRows(root.agyMonitor)
 
   readonly property var recentConversations: {
     const tick = root.pricing ? root.pricing.modelCount : 0;
-    const ocList = (root.ocMonitor && root.ocMonitor.recentConversations) ? root.ocMonitor.recentConversations : [];
-    const agyList = (root.agyMonitor && root.agyMonitor.recentConversations) ? root.agyMonitor.recentConversations : [];
-    const combined = [];
-    const appendConv = function(item) {
-      let cost = item.cost || 0;
-      if (cost <= 0 && root.pricing && item.model) {
-        const hypo = root.pricing.costForModel(item.model, item.input || 0, item.output || 0, item.cacheRead || 0, item.cacheWrite || 0, item.reasoning || 0);
-        if (hypo > 0) cost = hypo;
-      }
-      combined.push({
-        id: item.id || "",
-        title: item.title || "(untitled)",
-        workspace: item.workspace || "",
-        source: item.source || "oc",
-        subSource: item.subSource || "",
-        model: item.model || "",
-        timestampMs: item.timestampMs || 0,
-        tokens: item.tokens || 0,
-        input: item.input || 0,
-        output: item.output || 0,
-        cacheRead: item.cacheRead || 0,
-        cacheWrite: item.cacheWrite || 0,
-        reasoning: item.reasoning || 0,
-        cost: cost
-      });
-    };
-    for (let i = 0; i < ocList.length; ++i) appendConv(ocList[i]);
-    for (let i = 0; i < agyList.length; ++i) appendConv(agyList[i]);
-    combined.sort(function(a, b) {
-      return (b.timestampMs || 0) - (a.timestampMs || 0);
-    });
-    return combined.slice(0, 20);
+    void(tick);
+    return Logic.mergeRecentConversations([root.ocMonitor, root.agyMonitor], root.pricing, 20);
   }
 
-  property int overviewChartPeriod: 2
-  property int ocChartPeriod: 2
-  property int agyChartPeriod: 2
-
-  readonly property var donutPeriods: ["Today", "Week", root.selectedMonths === 1 ? "Month" : (root.selectedMonths + "m")]
-
-  readonly property var overviewChartData: {
-    if (root.ocMonitor === null || root.agyMonitor === null) {
-      return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalText: "--", totalSub: "tokens", ocTokens: 0, agyTokens: 0 };
-    }
-    const ocS = root.overviewChartPeriod === 0 ? root.ocMonitor.todaySplit
-              : (root.overviewChartPeriod === 1 ? root.ocMonitor.weekSplit : root.ocMonitor.lastDaysSplit);
-    const agyS = root.overviewChartPeriod === 0 ? root.agyMonitor.todaySplit
-               : (root.overviewChartPeriod === 1 ? root.agyMonitor.weekSplit : root.agyMonitor.lastDaysSplit);
-
-    const ocT = root.overviewChartPeriod === 0 ? root.ocMonitor.todayTokens
-              : (root.overviewChartPeriod === 1 ? root.ocMonitor.weekTokens : root.ocMonitor.lastDaysTokens);
-    const agyT = root.overviewChartPeriod === 0 ? root.agyMonitor.todayTokens
-               : (root.overviewChartPeriod === 1 ? root.agyMonitor.weekTokens : root.agyMonitor.lastDaysTokens);
-
-    const inp = (ocS ? (ocS.input || 0) : 0) + (agyS ? (agyS.input || 0) : 0);
-    const out = (ocS ? (ocS.output || 0) : 0) + (agyS ? (agyS.output || 0) : 0);
-    const cr = (ocS ? (ocS.cacheRead || 0) : 0) + (agyS ? (agyS.cacheRead || 0) : 0);
-    const cw = (ocS ? (ocS.cacheWrite || 0) : 0);
-    const rz = (ocS ? (ocS.reasoning || 0) : 0) + (agyS ? (agyS.reasoning || 0) : 0);
-    const total = ocT + agyT;
-
-    return {
-      input: inp,
-      output: out,
-      cacheRead: cr,
-      cacheWrite: cw,
-      reasoning: rz,
-      totalText: root.ocMonitor.compact(total),
-      totalSub: root.overviewChartPeriod === 0 ? "today" : (root.overviewChartPeriod === 1 ? "this week" : (root.selectedMonths === 1 ? "past 30 days" : ("past " + (root.selectedMonths * 30) + " days"))),
-      ocTokens: ocT,
-      agyTokens: agyT
-    };
-  }
-
-  readonly property var ocChartData: {
-    if (root.ocMonitor === null) {
-      return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalText: "--", totalSub: "tokens" };
-    }
-    const s = root.ocChartPeriod === 0 ? root.ocMonitor.todaySplit
-            : (root.ocChartPeriod === 1 ? root.ocMonitor.weekSplit : root.ocMonitor.lastDaysSplit);
-    const t = root.ocChartPeriod === 0 ? root.ocMonitor.todayTokens
-            : (root.ocChartPeriod === 1 ? root.ocMonitor.weekTokens : root.ocMonitor.lastDaysTokens);
-    return {
-      input: s ? (s.input || 0) : 0,
-      output: s ? (s.output || 0) : 0,
-      cacheRead: s ? (s.cacheRead || 0) : 0,
-      cacheWrite: s ? (s.cacheWrite || 0) : 0,
-      reasoning: s ? (s.reasoning || 0) : 0,
-      totalText: root.ocMonitor.compact(t),
-      totalSub: root.ocChartPeriod === 0 ? "today" : (root.ocChartPeriod === 1 ? "this week" : (root.selectedMonths === 1 ? "past 30 days" : ("past " + (root.selectedMonths * 30) + " days")))
-    };
-  }
-
-  readonly property var agyChartData: {
-    if (root.agyMonitor === null) {
-      return { input: 0, output: 0, cacheRead: 0, reasoning: 0, totalText: "--", totalSub: "tokens" };
-    }
-    const s = root.agyChartPeriod === 0 ? root.agyMonitor.todaySplit
-            : (root.agyChartPeriod === 1 ? root.agyMonitor.weekSplit : root.agyMonitor.lastDaysSplit);
-    const t = root.agyChartPeriod === 0 ? root.agyMonitor.todayTokens
-            : (root.agyChartPeriod === 1 ? root.agyMonitor.weekTokens : root.agyMonitor.lastDaysTokens);
-    return {
-      input: s ? (s.input || 0) : 0,
-      output: s ? (s.output || 0) : 0,
-      cacheRead: s ? (s.cacheRead || 0) : 0,
-      reasoning: s ? (s.reasoning || 0) : 0,
-      totalText: root.agyMonitor.compact(t),
-      totalSub: root.agyChartPeriod === 0 ? "today" : (root.agyChartPeriod === 1 ? "this week" : (root.selectedMonths === 1 ? "past 30 days" : ("past " + (root.selectedMonths * 30) + " days")))
-    };
-  }
-
-  readonly property double maxCombinedModelTokens: (root.combinedModels.length > 0 && root.combinedModels[0].raw > 0) ? root.combinedModels[0].raw : 1
-  readonly property double maxOcModelTokens: (root.ocModelRows.length > 0 && root.ocModelRows[0].raw > 0) ? root.ocModelRows[0].raw : 1
-  readonly property double maxAgyModelTokens: (root.agyModelRows.length > 0 && root.agyModelRows[0].raw > 0) ? root.agyModelRows[0].raw : 1
+  readonly property var donutPeriods: Logic.donutPeriods(root.selectedMonths)
+  readonly property var overviewChartData: Logic.buildCombinedChartData(root.ocMonitor, root.agyMonitor, root.overviewChartPeriod, root.selectedMonths)
+  readonly property var ocChartData: Logic.buildSingleChartData(root.ocMonitor, root.ocChartPeriod, root.selectedMonths)
+  readonly property var agyChartData: Logic.buildSingleChartData(root.agyMonitor, root.agyChartPeriod, root.selectedMonths)
 
   // Reading pricing.modelCount subscribes this block to the pricing
   // plugin's dataChanged, so rows recompute when the index loads/refreshes.
   readonly property var costRows: {
     const tick = root.pricing ? root.pricing.modelCount : 0;
-    if (root.pricing === null) return [];
-    const rows = [];
-    const all = root.ocModelRows.concat(root.agyModelRows);
-    for (let i = 0; i < all.length; ++i) {
-      const m = all[i];
-      const inp = m.input || 0, out = m.output || 0;
-      const cr = m.cacheRead || 0, cw = m.cacheWrite || 0, rz = m.reasoning || 0;
-      const hypo = root.pricing.costForModel(m.name, inp, out, cr, cw, rz);
-      const isPriced = !isNaN(hypo);
-      const meta = root.pricing.priceForModel(m.name);
-      const savings = (isPriced && typeof root.pricing.savingsForModel === "function")
-        ? root.pricing.savingsForModel(m.name, cr)
-        : 0;
-      rows.push({
-        name: m.name,
-        src: m.src,
-        tokensText: m.tokens,
-        rawTokens: m.raw,
-        hypo: isPriced ? hypo : NaN,
-        isPriced: isPriced,
-        savings: savings,
-        provider: meta.provider || "",
-        family: meta.family || "",
-        viaFallback: meta.viaFallback === true,
-        isOverride: meta.isOverride === true,
-        costSource: meta.costSource || (isPriced ? "official" : "unpriced"),
-        matchedId: meta.matchedId || m.name,
-        input: inp, output: out, cacheRead: cr, cacheWrite: cw, reasoning: rz,
-        rateIn: meta.input || 0, rateOut: meta.output || 0,
-        rateCacheRead: meta.cacheRead || 0, rateCacheWrite: meta.cacheWrite || 0
-      });
-    }
-    rows.sort(function(a, b) {
-      if (a.isPriced && b.isPriced) return b.hypo - a.hypo;
-      if (a.isPriced && !b.isPriced) return -1;
-      if (!a.isPriced && b.isPriced) return 1;
-      return b.rawTokens - a.rawTokens;
-    });
-    return rows;
+    void(tick);
+    return Logic.buildCostRows(root.ocModelRows.concat(root.agyModelRows), root.pricing);
   }
 
-  function sumHypo(src: string): double {
-    let s = 0;
-    for (let i = 0; i < root.costRows.length; ++i) {
-      const h = root.costRows[i].hypo;
-      if (root.costRows[i].src === src && !isNaN(h)) s += h;
-    }
-    return s;
-  }
-
-  function sumSavings(src: string): double {
-    let s = 0;
-    for (let i = 0; i < root.costRows.length; ++i) {
-      const r = root.costRows[i];
-      if ((src === "all" || r.src === src) && r.savings && !isNaN(r.savings)) s += r.savings;
-    }
-    return s;
-  }
-
-  readonly property double ocHypo: root.sumHypo("oc")
-  readonly property double agyHypo: root.sumHypo("agy")
+  readonly property double ocHypo: Logic.sumHypo(root.costRows, "oc")
+  readonly property double agyHypo: Logic.sumHypo(root.costRows, "agy")
   readonly property double totalHypo: root.ocHypo + root.agyHypo
-  readonly property double totalSavings: root.sumSavings("all")
-  readonly property int pricedCostCount: root.costRows.filter(function(r) { return !isNaN(r.hypo); }).length
-  readonly property string pricingStatus: {
-    if (root.pricing === null) return "pricing unavailable";
-    if (root.pricing.busy) return "updating official rates…";
-    if (root.pricing.ready && root.pricing.lastRefresh !== "") return "official rates · updated " + root.pricing.lastRefresh;
-    if (root.pricing.error !== "") return root.pricing.error;
-    return "loading official rates…";
-  }
+  readonly property double totalSavings: Logic.sumSavings(root.costRows, "all")
+  readonly property string pricingStatus: Logic.formatPricingStatus(root.pricing)
+
+  readonly property var providerSummaries: [
+    { label: "OpenCode", cost: root.ocHypo },
+    { label: "Antigravity", cost: root.agyHypo }
+  ]
+
+  readonly property var errorEntries: [
+    { label: "OpenCode", error: root.ocError },
+    { label: "Antigravity", error: root.agyError }
+  ]
 
   readonly property var segItems: [
     { label: "Overview" },
@@ -336,8 +116,6 @@ Item {
     { label: "Antigravity" },
     { label: "Cost" }
   ]
-
-  readonly property var t: Theme
 
   PopupCard {
     id: card
@@ -369,7 +147,6 @@ Item {
         }
       }
 
-
       Item { Layout.preferredHeight: 6; Layout.fillWidth: true }
 
       RowLayout {
@@ -385,7 +162,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: "Rolling window"
             font.pixelSize: Theme.fontSm
-            font.family: root.t.mono
+            font.family: Theme.mono
             color: Theme.ink3
           }
 
@@ -393,7 +170,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: "· " + (root.selectedMonths === 1 ? "30 days" : (root.selectedMonths + " months"))
             font.pixelSize: Theme.fontSm
-            font.family: root.t.mono
+            font.family: Theme.mono
             color: Theme.ink2
           }
         }
@@ -426,578 +203,87 @@ Item {
       Item { Layout.preferredHeight: 8; Layout.fillWidth: true }
 
       StackLayout {
-        id: tabStack
         Layout.fillWidth: true
         Layout.fillHeight: true
         currentIndex: root.currentTab
 
-        Flickable {
+        OverviewTab {
           Layout.fillWidth: true
           Layout.fillHeight: true
-          contentWidth: width
-          contentHeight: overviewCol.height
-          clip: true
-          interactive: contentHeight > height
-
-          Column {
-            id: overviewCol
-            width: parent.width
-            spacing: 10
-
-            SectionHeader {
-              width: parent.width
-              label: "Token distribution"
-            }
-
-            TokenDonutCard {
-              width: parent.width
-              title: "Composition"
-              periods: root.donutPeriods
-
-              selectedPeriod: root.overviewChartPeriod
-              onPeriodSelected: idx => root.overviewChartPeriod = idx
-
-              inputTokens: root.overviewChartData.input
-              outputTokens: root.overviewChartData.output
-              cacheReadTokens: root.overviewChartData.cacheRead
-              cacheWriteTokens: root.overviewChartData.cacheWrite
-              reasoningTokens: root.overviewChartData.reasoning
-              showCacheWrite: true
-
-              totalFormatted: root.overviewChartData.totalText
-              totalSubtitle: root.overviewChartData.totalSub
-
-              showProviderBar: true
-              ocTokens: root.overviewChartData.ocTokens
-              agyTokens: root.overviewChartData.agyTokens
-              compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-            }
-
-            SectionHeader {
-              width: parent.width
-              visible: root.recentConversations.length > 0
-              label: "Recent conversations"
-            }
-
-            RecentConversationsCard {
-              width: parent.width
-              visible: root.recentConversations.length > 0
-              conversations: root.recentConversations
-              compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-              moneyFn: v => root.money(v)
-            }
-
-            SectionHeader {
-              width: parent.width
-              label: "Usage timeline"
-            }
-
-            TokenTimelineChart {
-              width: parent.width
-              mode: "overview"
-              primaryDaily: root.ocMonitor ? root.ocMonitor.dailyUsage : []
-              secondaryDaily: root.agyMonitor ? root.agyMonitor.dailyUsage : []
-              compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-              moneyFn: v => root.money(v)
-            }
-
-
-            SectionHeader {
-              width: overviewCol.width
-              visible: root.combinedModels.length > 0
-              label: "Top models"
-            }
-
-            TopModelsChart {
-              width: overviewCol.width
-              visible: root.combinedModels.length > 0
-              title: "Combined models"
-              mode: "overview"
-              models: root.combinedModels
-              selectedMonths: root.selectedMonths
-              compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-              moneyFn: v => root.money(v)
-            }
-
-
-            Text {
-              width: overviewCol.width
-              text: "OpenCode updated " + root.ocUpdated + "  ·  Antigravity updated " + root.agyUpdated
-              font.pixelSize: Theme.fontSm
-              font.family: root.t.mono
-              color: root.t.ink3
-              wrapMode: Text.Wrap
-            }
-
-            Text {
-              width: overviewCol.width
-              visible: root.ocError !== ""
-              text: "OpenCode: " + root.ocError
-              font.pixelSize: Theme.fontSm
-              font.family: root.t.mono
-              color: root.t.red
-              wrapMode: Text.Wrap
-            }
-
-            Text {
-              width: overviewCol.width
-              visible: root.agyError !== ""
-              text: "Antigravity: " + root.agyError
-              font.pixelSize: Theme.fontSm
-              font.family: root.t.mono
-              color: root.t.red
-              wrapMode: Text.Wrap
-            }
-          }
+          periods: root.donutPeriods
+          selectedMonths: root.selectedMonths
+          selectedPeriod: root.overviewChartPeriod
+          onPeriodSelected: idx => root.overviewChartPeriod = idx
+          chartData: root.overviewChartData
+          recentConversations: root.recentConversations
+          primaryDaily: root.ocMonitor ? root.ocMonitor.dailyUsage : []
+          secondaryDaily: root.agyMonitor ? root.agyMonitor.dailyUsage : []
+          combinedModels: root.combinedModels
+          statusSummary: "OpenCode updated " + root.ocUpdated + "  ·  Antigravity updated " + root.agyUpdated
+          errorEntries: root.errorEntries
+          compactFn: v => root.compactWithOc(v)
+          moneyFn: v => root.money(v)
         }
 
-        Item {
+        ProviderUsageTab {
           Layout.fillWidth: true
           Layout.fillHeight: true
-          opacity: root.currentTab === 1 ? 1 : 0
-          Behavior on opacity { OpacityAnimator { duration: 110 } }
-
-          Flickable {
-            anchors.fill: parent
-            contentWidth: width
-            contentHeight: ocCol.height
-            clip: true
-
-            Column {
-              id: ocCol
-              width: parent.width
-              spacing: 12
-
-              SectionHeader {
-                width: parent.width
-                label: "Token composition"
-              }
-
-              TokenDonutCard {
-                width: parent.width
-                title: "OpenCode breakdown"
-                periods: root.donutPeriods
-                selectedPeriod: root.ocChartPeriod
-                onPeriodSelected: idx => root.ocChartPeriod = idx
-
-                inputTokens: root.ocChartData.input
-                outputTokens: root.ocChartData.output
-                cacheReadTokens: root.ocChartData.cacheRead
-                cacheWriteTokens: root.ocChartData.cacheWrite
-                reasoningTokens: root.ocChartData.reasoning
-                showCacheWrite: true
-
-                totalFormatted: root.ocChartData.totalText
-                totalSubtitle: root.ocChartData.totalSub
-                compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-              }
-
-              SectionHeader {
-                width: parent.width
-                label: "Usage timeline"
-              }
-
-              TokenTimelineChart {
-                width: parent.width
-                mode: "opencode"
-                primaryDaily: root.ocMonitor ? root.ocMonitor.dailyUsage : []
-                compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-                moneyFn: v => root.money(v)
-              }
-
-
-              SectionHeader {
-                width: parent.width
-                visible: root.ocModelRows.length > 0
-                label: "Top models"
-              }
-
-              TopModelsChart {
-                width: parent.width
-                visible: root.ocModelRows.length > 0
-                title: "OpenCode models"
-                mode: "opencode"
-                models: root.ocModelRows
-                selectedMonths: root.selectedMonths
-                compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-                moneyFn: v => root.money(v)
-              }
-
-              Text {
-                width: parent.width
-                text: "Updated " + root.ocUpdated
-                font.pixelSize: Theme.fontSm
-                font.family: root.t.mono
-                color: root.t.ink3
-              }
-
-              Text {
-                width: parent.width
-                visible: root.ocError !== ""
-                text: root.ocError
-                font.pixelSize: Theme.fontSm
-                font.family: root.t.mono
-                color: root.t.red
-                wrapMode: Text.Wrap
-              }
-            }
-          }
+          active: root.currentTab === 1
+          mode: "opencode"
+          donutTitle: "OpenCode breakdown"
+          modelsTitle: "OpenCode models"
+          showCacheWrite: true
+          includeMoney: true
+          periods: root.donutPeriods
+          selectedMonths: root.selectedMonths
+          selectedPeriod: root.ocChartPeriod
+          onPeriodSelected: idx => root.ocChartPeriod = idx
+          chartData: root.ocChartData
+          dailyUsage: root.ocMonitor ? root.ocMonitor.dailyUsage : []
+          modelRows: root.ocModelRows
+          updatedText: root.ocUpdated
+          errorText: root.ocError
+          compactFn: v => root.compactWithOc(v)
+          moneyFn: v => root.money(v)
         }
 
-        Item {
+        ProviderUsageTab {
           Layout.fillWidth: true
           Layout.fillHeight: true
-          opacity: root.currentTab === 2 ? 1 : 0
-          Behavior on opacity { OpacityAnimator { duration: 110 } }
-
-          Flickable {
-            anchors.fill: parent
-            contentWidth: width
-            contentHeight: agyCol.height
-            clip: true
-
-            Column {
-              id: agyCol
-              width: parent.width
-              spacing: 12
-
-              SectionHeader {
-                width: parent.width
-                label: "Token composition"
-              }
-
-              TokenDonutCard {
-                width: parent.width
-                title: "Antigravity breakdown"
-                periods: root.donutPeriods
-                selectedPeriod: root.agyChartPeriod
-                onPeriodSelected: idx => root.agyChartPeriod = idx
-
-                inputTokens: root.agyChartData.input
-                outputTokens: root.agyChartData.output
-                cacheReadTokens: root.agyChartData.cacheRead
-                reasoningTokens: root.agyChartData.reasoning
-                showCacheWrite: false
-
-                totalFormatted: root.agyChartData.totalText
-                totalSubtitle: root.agyChartData.totalSub
-                compactFn: v => root.agyMonitor ? root.agyMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-              }
-
-              SectionHeader {
-                width: parent.width
-                label: "Usage timeline"
-              }
-
-              TokenTimelineChart {
-                width: parent.width
-                mode: "antigravity"
-                primaryDaily: root.agyMonitor ? root.agyMonitor.dailyUsage : []
-                compactFn: v => root.agyMonitor ? root.agyMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-              }
-
-              SectionHeader {
-                width: parent.width
-                visible: root.agySourceRows.length > 0
-                label: "Sources"
-              }
-
-              SectionCard {
-                visible: root.agySourceRows.length > 0
-                width: parent.width
-                height: agySourcesCol.height + 8
-
-                Column {
-                  id: agySourcesCol
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.top: parent.top
-                  anchors.topMargin: 4
-                  anchors.leftMargin: 12
-                  anchors.rightMargin: 12
-
-                  Repeater {
-                    model: root.agySourceRows
-                    Column {
-                      id: agySourceRow
-                      required property var modelData
-                      required property int index
-                      width: agySourcesCol.width
-
-                      Hairline {
-                        visible: agySourceRow.index > 0
-                        width: parent.width
-                        anchors.horizontalCenter: parent.horizontalCenter
-                      }
-
-                      RowLayout {
-                        width: parent.width
-                        height: 46
-                        Column {
-                          Layout.fillWidth: true
-                          spacing: 3
-                          Text {
-                            width: parent.width
-                            text: agySourceRow.modelData.name
-                            font.pixelSize: Theme.fontBase
-                            font.family: root.t.mono
-                            color: root.t.ink2
-                            elide: Text.ElideMiddle
-                          }
-                          Rectangle {
-                            width: parent.width
-                            height: 3
-                            radius: 0
-                            color: root.t.cardBorder
-                            Rectangle {
-                              height: parent.height
-                              radius: parent.radius
-                              width: Math.max(3, Math.round(parent.width * Math.min(1.0, (agySourceRow.modelData.raw !== undefined ? agySourceRow.modelData.raw : 1) / root.maxAgySourceTokens)))
-                              color: root.t.violet
-                            }
-                          }
-                        }
-
-                         ColumnLayout {
-                           spacing: 2
-                           Text {
-                             Layout.alignment: Qt.AlignRight
-                             text: agySourceRow.modelData.tokens
-                             font.pixelSize: Theme.fontMd
-                             font.family: root.t.mono
-                             color: root.t.ink1
-                           }
-                         }
-
-                      }
-                    }
-                  }
-                }
-              }
-
-              SectionHeader {
-                width: parent.width
-                visible: root.agyModelRows.length > 0
-                label: "Top models"
-              }
-
-              TopModelsChart {
-                width: parent.width
-                visible: root.agyModelRows.length > 0
-                title: "Antigravity models"
-                mode: "antigravity"
-                models: root.agyModelRows
-                selectedMonths: root.selectedMonths
-                compactFn: v => root.agyMonitor ? root.agyMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-              }
-
-              Text {
-                width: parent.width
-                text: "Updated " + root.agyUpdated
-                font.pixelSize: Theme.fontSm
-                font.family: root.t.mono
-                color: root.t.ink3
-              }
-
-              Text {
-                width: parent.width
-                visible: root.agyError !== ""
-                text: root.agyError
-                font.pixelSize: Theme.fontSm
-                font.family: root.t.mono
-                color: root.t.red
-                wrapMode: Text.Wrap
-              }
-            }
-          }
+          active: root.currentTab === 2
+          mode: "antigravity"
+          donutTitle: "Antigravity breakdown"
+          modelsTitle: "Antigravity models"
+          showCacheWrite: false
+          includeMoney: false
+          periods: root.donutPeriods
+          selectedMonths: root.selectedMonths
+          selectedPeriod: root.agyChartPeriod
+          onPeriodSelected: idx => root.agyChartPeriod = idx
+          chartData: root.agyChartData
+          dailyUsage: root.agyMonitor ? root.agyMonitor.dailyUsage : []
+          modelRows: root.agyModelRows
+          sourceRows: root.agySourceRows
+          updatedText: root.agyUpdated
+          errorText: root.agyError
+          compactFn: v => root.compactWithAgy(v)
+          moneyFn: v => root.money(v)
         }
 
-        Item {
+        CostTab {
           Layout.fillWidth: true
           Layout.fillHeight: true
-          opacity: root.currentTab === 3 ? 1 : 0
-          Behavior on opacity { OpacityAnimator { duration: 110 } }
-
-          Flickable {
-            anchors.fill: parent
-            contentWidth: width
-            contentHeight: costCol.height
-            clip: true
-
-            Column {
-              id: costCol
-              width: parent.width
-              spacing: 9
-
-              SectionHeader {
-                width: parent.width
-                label: "Estimated cost"
-              }
-
-              Rectangle {
-                width: parent.width
-                height: costSummaryCol.implicitHeight + 18
-                color: Theme.surface
-                border.color: Theme.cardBorder
-                border.width: 1
-
-                Column {
-                  id: costSummaryCol
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.top: parent.top
-                  anchors.topMargin: 8
-                  anchors.leftMargin: 12
-                  anchors.rightMargin: 12
-                  spacing: 3
-
-                  RowLayout {
-                    width: parent.width
-                    height: 34
-
-                    Text {
-                      Layout.fillWidth: true
-                      text: "Combined estimate"
-                      font.pixelSize: Theme.fontMd
-                      font.weight: Font.DemiBold
-                      font.family: root.t.displayFont
-                      color: root.t.ink1
-                    }
-                    Text {
-                      text: root.money(root.totalHypo)
-                      font.pixelSize: 20
-                      font.weight: Font.DemiBold
-                      font.family: root.t.mono
-                      color: root.t.green
-                    }
-                  }
-
-                  Hairline {
-                    width: parent.width
-                  }
-
-                  RowLayout {
-                    width: parent.width
-                    height: 21
-                    Text {
-                      Layout.fillWidth: true
-                      text: "OpenCode"
-                      font.pixelSize: Theme.fontBase
-                      font.family: root.t.textFont
-                      color: root.t.ink2
-                    }
-                    Text {
-                      text: root.money(root.ocHypo)
-                      font.pixelSize: Theme.fontMd
-                      font.weight: Font.DemiBold
-                      font.family: root.t.mono
-                      color: root.t.green
-                    }
-                  }
-
-                  RowLayout {
-                    width: parent.width
-                    height: 21
-                    Text {
-                      Layout.fillWidth: true
-                      text: "Antigravity"
-                      font.pixelSize: Theme.fontBase
-                      font.family: root.t.textFont
-                      color: root.t.ink2
-                    }
-                    Text {
-                      text: root.money(root.agyHypo)
-                      font.pixelSize: Theme.fontMd
-                      font.weight: Font.DemiBold
-                      font.family: root.t.mono
-                      color: root.t.green
-                    }
-                  }
-
-                  Hairline {
-                    visible: root.totalSavings > 0
-                    width: parent.width
-                  }
-
-                  RowLayout {
-                    visible: root.totalSavings > 0
-                    width: parent.width
-                    height: 21
-                    Row {
-                      spacing: 6
-                      Layout.fillWidth: true
-                      Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "Cache savings"
-                        font.pixelSize: Theme.fontBase
-                        font.family: root.t.textFont
-                        color: root.t.ink2
-                      }
-                      Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        height: 16
-                        width: savingsBadgeText.implicitWidth + 8
-                        radius: 0
-                        color: Theme.accentBg
-                        Text {
-                          id: savingsBadgeText
-                          anchors.centerIn: parent
-                          text: "prompt cache"
-                          font.pixelSize: 9
-                          font.family: root.t.mono
-                          color: Theme.accent
-                        }
-                      }
-                    }
-                    Text {
-                      text: "-" + root.money(root.totalSavings)
-                      font.pixelSize: Theme.fontMd
-                      font.weight: Font.DemiBold
-                      font.family: root.t.mono
-                      color: root.t.teal
-                    }
-                  }
-
-                  Text {
-                    width: parent.width
-                    text: root.pricingStatus
-                    font.pixelSize: Theme.fontSm
-                    font.family: root.t.textFont
-                    color: root.t.ink3
-                    wrapMode: Text.Wrap
-                  }
-                }
-              }
-
-              SectionHeader {
-                width: parent.width
-                visible: root.costRows.length > 0
-                label: "Models by cost"
-              }
-
-              CostModelsChart {
-                width: parent.width
-                visible: root.costRows.length > 0
-                title: "Official API rates"
-                selectedMonths: root.selectedMonths
-                models: root.costRows
-                showTotal: false
-                emptyText: root.pricing && !root.pricing.ready ? "Loading official pricing…" : "No model activity recorded in this period"
-                compactFn: v => root.ocMonitor ? root.ocMonitor.compact(v) : (v >= 1e6 ? (v/1e6).toFixed(1) + "M" : v.toString())
-                moneyFn: v => root.money(v)
-                logoFn: p => root.pricing ? root.pricing.logoForProvider(p) : ""
-              }
-
-              Text {
-                width: parent.width
-                text: "What this usage would cost at official provider rates (Gemini → Google, Claude → Anthropic, Muse → Meta). Free-tier variants map to their paid counterpart; models without an official entry show unpriced. Cache savings show cost avoided by prompt caching."
-                font.pixelSize: Theme.fontSm
-                font.family: root.t.textFont
-                color: root.t.ink3
-                wrapMode: Text.Wrap
-              }
-            }
-          }
+          active: root.currentTab === 3
+          selectedMonths: root.selectedMonths
+          totalHypo: root.totalHypo
+          totalSavings: root.totalSavings
+          providerSummaries: root.providerSummaries
+          pricingStatus: root.pricingStatus
+          pricingReady: root.pricing ? root.pricing.ready : false
+          costRows: root.costRows
+          compactFn: v => root.compactWithOc(v)
+          moneyFn: v => root.money(v)
+          logoFn: p => root.pricing ? root.pricing.logoForProvider(p) : ""
         }
       }
     }

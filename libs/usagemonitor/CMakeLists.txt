@@ -16,8 +16,11 @@ endif()
 include("${QS_ROOT_DIR}/cmake/CompilerFlags.cmake")
 
 add_library(qs_usagemonitor STATIC
+    src/SqliteReadOnly.hpp
     src/UsageTypes.hpp
     src/UsageTypes.cpp
+    src/UsageResultBuilder.hpp
+    src/UsageResultBuilder.cpp
     src/UsageCache.hpp
     src/UsageCache.cpp
     src/UsageMonitorBase.hpp

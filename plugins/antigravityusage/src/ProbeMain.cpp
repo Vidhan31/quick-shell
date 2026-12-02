@@ -1,4 +1,4 @@
-#include "AntigravityUsage.hpp"
+#include "AgCollector.hpp"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -8,7 +8,7 @@
 
 namespace {
 
-QJsonObject windowToJson(const qs::plugins::AgTokenWindow &window) {
+QJsonObject windowToJson(const qs::plugins::TokenWindow &window) {
     QJsonObject object;
     object[QStringLiteral("tokens")] = window.total();
     object[QStringLiteral("input")] = window.input;
@@ -39,8 +39,8 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    const qs::plugins::AgWindowBounds bounds = qs::plugins::computeAgWindowBounds();
-    const qs::plugins::AgRefreshResult result = qs::plugins::collectAgUsage(bounds, lastDays);
+    const qs::plugins::TokenWindowBounds bounds = qs::plugins::computeWindowBounds();
+    const qs::plugins::TokenRefreshResult result = qs::plugins::collectAgUsage(bounds, lastDays);
 
     QJsonArray models;
     for (const QVariant &value : result.monthModels) {

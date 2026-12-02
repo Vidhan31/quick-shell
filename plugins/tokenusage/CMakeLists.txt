@@ -27,6 +27,10 @@ qt_add_qml_module(tokenusage
     VERSION 1.0
     SOURCES
         ${QS_ROOT_DIR}/libs/usagemonitor/src/UsageMonitorBase.hpp
+        src/OpenCodeDb.hpp
+        src/OpenCodeDb.cpp
+        src/TokenCollector.hpp
+        src/TokenCollector.cpp
         src/TokenUsage.hpp
         src/TokenUsage.cpp
 )
@@ -49,8 +53,10 @@ target_link_libraries(tokenusage
 
 add_executable(tokenusage-probe
     src/ProbeMain.cpp
-    src/TokenUsage.cpp
-    src/TokenUsage.hpp
+    src/OpenCodeDb.hpp
+    src/OpenCodeDb.cpp
+    src/TokenCollector.hpp
+    src/TokenCollector.cpp
 )
 
 target_include_directories(tokenusage-probe

@@ -1,14 +1,11 @@
 #pragma once
 
+#include "TokenCollector.hpp"
 #include "UsageMonitorBase.hpp"
 
-#include <QStringList>
 #include <QtQml/qqmlregistration.h>
 
 namespace qs::plugins {
-
-QStringList discoverOpenCodeDbPaths();
-TokenRefreshResult collectTokenUsage(const TokenWindowBounds &bounds, int lastDays = 10);
 
 class TokenUsage : public UsageMonitorBase {
     Q_OBJECT

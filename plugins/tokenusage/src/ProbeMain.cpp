@@ -1,4 +1,4 @@
-#include "TokenUsage.hpp"
+#include "TokenCollector.hpp"
 
 #include <QCoreApplication>
 #include <QJsonArray>
