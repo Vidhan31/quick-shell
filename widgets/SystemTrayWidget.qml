@@ -19,10 +19,7 @@ Item {
     root.closeSubmenu();
     passivePopup.visible = false;
     contextMenuPopup.visible = false;
-    tooltipTimer.stop();
-    trayTooltip.visible = false;
-    root.hoveredItem = null;
-    root.hoveredTarget = null;
+    trayTooltip.hide();
   }
 
   readonly property int activeCount: {
@@ -151,26 +148,6 @@ Item {
     }
   }
 
-  property SystemTrayItem hoveredItem: null
-  property Item hoveredTarget: null
-  property int tooltipX: 0
-
-  Timer {
-    id: tooltipTimer
-    interval: 350
-    repeat: false
-    onTriggered: {
-      if (root.hoveredItem && root.hoveredTarget && !passivePopup.visible && !contextMenuPopup.visible) {
-        if (root.hoveredTarget.Window && root.hoveredTarget.Window.window && root.hoveredTarget.Window.window.screen) {
-          trayTooltip.screen = root.hoveredTarget.Window.window.screen;
-        }
-        trayTooltip.anchor.item = root.hoveredTarget;
-        trayTooltip.visible = true;
-        trayTooltip.anchor.updateAnchor();
-      }
-    }
-  }
-
   Row {
     id: contentRow
     spacing: 4
@@ -248,25 +225,17 @@ Item {
           acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
 
           onEntered: {
-            if (!contextMenuPopup.visible) {
-              root.hoveredItem = delegateItem.item;
-              root.hoveredTarget = delegateItem;
-              tooltipTimer.restart();
+            if (!contextMenuPopup.visible && !passivePopup.visible && delegateItem.item) {
+              const title = delegateItem.item.tooltipTitle || delegateItem.item.title || delegateItem.item.id || "";
+              const desc = delegateItem.item.tooltipDescription || "";
+              trayTooltip.show(delegateItem, title, desc);
             }
           }
 
-          onExited: {
-            tooltipTimer.stop();
-            trayTooltip.visible = false;
-            if (root.hoveredTarget === delegateItem) {
-              root.hoveredItem = null;
-              root.hoveredTarget = null;
-            }
-          }
+          onExited: trayTooltip.hide()
 
           onClicked: mouse => {
-            tooltipTimer.stop();
-            trayTooltip.visible = false;
+            trayTooltip.hide();
             if (!delegateItem.item) return;
 
             if (mouse.button === Qt.LeftButton) {
@@ -322,9 +291,8 @@ Item {
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: {
-          trayTooltip.visible = false;
+          trayTooltip.hide();
           contextMenuPopup.visible = false;
-          tooltipTimer.stop();
           if (!passivePopup.visible) {
             root.requestClosePopups();
           }
@@ -337,8 +305,7 @@ Item {
   function openItemMenu(targetItem: Item, trayItem: SystemTrayItem, isInsidePassivePopup: bool): void {
     if (!targetItem || !trayItem) return;
     root.closeSubmenu();
-    trayTooltip.visible = false;
-    tooltipTimer.stop();
+    trayTooltip.hide();
     root.requestClosePopups();
 
     if (trayItem.hasMenu && trayItem.menu) {
@@ -374,58 +341,9 @@ Item {
     }
   }
 
-  PopupWindow {
+  HoverTooltip {
     id: trayTooltip
-    anchor.edges: Edges.Bottom
-    anchor.gravity: Edges.Bottom
-    anchor.margins.top: 6
-    anchor.adjustment: PopupAdjustment.SlideX
-    visible: false
-    implicitWidth: tooltipBox.implicitWidth
-    implicitHeight: tooltipBox.implicitHeight
-    color: "transparent"
-
-    BackgroundEffect.blurRegion: Region {
-      item: tooltipBox
-      radius: Theme.radiusChip
-    }
-
-    Rectangle {
-      id: tooltipBox
-      implicitWidth: Math.max(50, tooltipCol.implicitWidth + 16)
-      implicitHeight: tooltipCol.implicitHeight + 10
-      width: implicitWidth
-      height: implicitHeight
-      radius: Theme.radiusChip
-      color: Theme.popupGlass
-      border.color: Theme.line
-      border.width: 1
-
-      Column {
-        id: tooltipCol
-        anchors.centerIn: parent
-        spacing: 2
-
-        Text {
-          text: {
-            if (!root.hoveredItem) return "";
-            return root.hoveredItem.tooltipTitle || root.hoveredItem.title || root.hoveredItem.id || "";
-          }
-          color: Theme.ink1
-          font.pixelSize: Theme.fontSm
-          font.weight: Font.Medium
-          font.family: Theme.textFont
-        }
-
-        Text {
-          text: (root.hoveredItem && root.hoveredItem.tooltipDescription) ? root.hoveredItem.tooltipDescription : ""
-          visible: text !== ""
-          color: Theme.ink2
-          font.pixelSize: Theme.fontXs
-          font.family: Theme.textFont
-        }
-      }
-    }
+    placement: "bar"
   }
 
   PopupWindow {

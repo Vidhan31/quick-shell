@@ -18,6 +18,10 @@ Item {
   property var rows: []
   property var hoveredEmoji: null
 
+  HoverTooltip {
+    id: recentTip
+  }
+
   property var recentEmojis: []
   readonly property var defaultRecentEmojis: [
     { "glyph": "😀", "name": "grinning face", "code": "U+1F600", "group": "Smileys & Emotion", "subgroup": "face-smiling" },
@@ -519,18 +523,13 @@ Item {
                 font.pixelSize: 18
               }
 
-              HoverTooltip {
-                id: recentTip
-                text: recentBtn.modelData.name || ""
-              }
-
               MouseArea {
                 id: recentMa
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onEntered: {
-                  recentTip.show();
+                  recentTip.show(recentBtn, recentBtn.modelData.name || "", "");
                   root.recentIndex = recentBtn.index;
                   root.selectedRowIndex = -1;
                   root.hoveredEmoji = recentBtn.modelData;

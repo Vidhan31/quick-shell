@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../theme"
 import "../components"
+import "../components/TooltipHelper.js" as TipHost
 
 Item {
   id: root
@@ -41,22 +42,7 @@ Item {
   implicitWidth: Theme.popupWidthSm
   implicitHeight: 420
 
-  function findHost(): var {
-    let p = root.parent;
-    while (p) {
-      if (typeof p.showTip === "function") return p;
-      if (p.barWindow && typeof p.barWindow.showTip === "function") return p.barWindow;
-      p = p.parent;
-    }
-    return null;
-  }
-
-  Component.onDestruction: {
-    const host = root.findHost();
-    if (host && typeof host.hideTip === "function") {
-      host.hideTip();
-    }
-  }
+  Component.onDestruction: TipHost.hide(root)
 
   function updateSelectedEvents(): void {
     if (!selectedDate || !root.holidayProvider) {
@@ -391,27 +377,19 @@ Item {
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
               onContainsMouseChanged: {
-                const host = root.findHost();
                 if (containsMouse && dayCell.modelData.hasEvent) {
                   const evs = dayCell.modelData.events;
                   if (evs && evs.length > 0) {
-                    if (host && typeof host.showTip === "function") {
-                      const title = typeof evs[0] === "string" ? evs[0] : (evs[0].name || "");
-                      const sub = typeof evs[0] === "string" ? "" : (evs[0].category || "");
-                      host.showTip(parent, title, sub);
-                    }
+                    const title = typeof evs[0] === "string" ? evs[0] : (evs[0].name || "");
+                    const sub = typeof evs[0] === "string" ? "" : (evs[0].category || "");
+                    TipHost.show(root, parent, title, sub);
                   }
                 } else {
-                  if (host && typeof host.hideTip === "function") {
-                    host.hideTip();
-                  }
+                  TipHost.hide(root);
                 }
               }
               onClicked: {
-                const host = root.findHost();
-                if (host && typeof host.hideTip === "function") {
-                  host.hideTip();
-                }
+                TipHost.hide(root);
                 root.selectedDate = dayCell.modelData.date;
                 if (!dayCell.modelData.inMonth) {
                   root.shownYear = dayCell.modelData.date.getFullYear();

@@ -10,6 +10,8 @@ PopupWindow {
   property string text: ""
   property string subtext: ""
   property bool tipVisible: false
+  property string placement: "floating"
+  property int delayMs: placement === "bar" ? 200 : 350
 
   color: "transparent"
   visible: tipVisible && currentTarget !== null
@@ -17,18 +19,26 @@ PopupWindow {
   implicitHeight: tipBox.implicitHeight
 
   anchor.item: currentTarget
-  anchor.edges: Edges.Top | Edges.Left
-  anchor.gravity: Edges.Top | Edges.Right
-  anchor.adjustment: PopupAdjustment.Flip | PopupAdjustment.Slide
+  anchor.edges: placement === "bar" ? Edges.Bottom : (Edges.Top | Edges.Left)
+  anchor.gravity: placement === "bar" ? Edges.Bottom : (Edges.Top | Edges.Right)
+  anchor.margins.top: placement === "bar" ? 6 : 0
+  anchor.adjustment: placement === "bar" ? PopupAdjustment.SlideX : (PopupAdjustment.Flip | PopupAdjustment.Slide)
 
   Timer {
     id: delayTimer
-    interval: 350
+    interval: root.delayMs
     repeat: false
     onTriggered: {
       if (root.currentTarget && root.text.length > 0) {
+        if (root.currentTarget.Window && root.currentTarget.Window.window && root.currentTarget.Window.window.screen) {
+          root.screen = root.currentTarget.Window.window.screen;
+        }
         root.tipVisible = true;
-        Qt.callLater(() => root.anchor.updateAnchor());
+        Qt.callLater(() => {
+          if (root.tipVisible && root.currentTarget) {
+            root.anchor.updateAnchor();
+          }
+        });
       }
     }
   }

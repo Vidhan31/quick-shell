@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Quickshell.Plugins.Docker
 import "../theme"
 import "../components"
+import "../components/TooltipHelper.js" as TipHost
 
 Item {
   id: root
@@ -84,28 +85,12 @@ Item {
   property string logViewName: ""
   property int logTail: 200
 
-  function findTipHost(): var {
-    let p = root.parent;
-    while (p) {
-      if (typeof p.showTip === "function") return p;
-      if (p.barWindow && typeof p.barWindow.showTip === "function") return p.barWindow;
-      p = p.parent;
-    }
-    return null;
-  }
-
   function showCardTip(item: Item, mainText: string, subText: string): void {
-    const host = root.findTipHost();
-    if (host && typeof host.showTip === "function") {
-      host.showTip(item, mainText, subText || "");
-    }
+    TipHost.show(root, item, mainText, subText || "");
   }
 
   function hideCardTip(): void {
-    const host = root.findTipHost();
-    if (host && typeof host.hideTip === "function") {
-      host.hideTip();
-    }
+    TipHost.hide(root);
   }
 
   function showToast(msg: string): void {

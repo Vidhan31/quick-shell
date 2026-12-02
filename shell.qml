@@ -17,6 +17,7 @@ import Quickshell.Plugins.Ethernet
 import Quickshell.Plugins.HolidayProvider
 
 import qs.services
+import qs.components
 import qs.widgets
 import qs.popups
 import qs.launcher
@@ -242,8 +243,9 @@ ShellRoot {
         }
       }
 
-      BarTooltip {
+      HoverTooltip {
         id: barTooltip
+        placement: "bar"
       }
 
       Item {

@@ -6,6 +6,7 @@ import Quickshell.Services.Mpris
 import qs.services
 import "../theme"
 import "../components"
+import "../components/TooltipHelper.js" as TipHost
 
 Item {
   id: root
@@ -42,22 +43,7 @@ Item {
     return "Paused";
   }
 
-  function findHost(): var {
-    let p = root.parent;
-    while (p) {
-      if (typeof p.showTip === "function") return p;
-      if (p.barWindow && typeof p.barWindow.showTip === "function") return p.barWindow;
-      p = p.parent;
-    }
-    return null;
-  }
-
-  Component.onDestruction: {
-    const host = root.findHost();
-    if (host && typeof host.hideTip === "function") {
-      host.hideTip();
-    }
-  }
+  Component.onDestruction: TipHost.hide(root)
 
 
   implicitWidth: Theme.popupWidthMd

@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../../theme"
 import "../../components"
+import "../../components/TooltipHelper.js" as TipHost
 
 Rectangle {
   id: root
@@ -23,21 +24,8 @@ Rectangle {
     return "$" + (v || 0).toFixed(2);
   }
 
-  function findHost(): var {
-    let p = root.parent;
-    while (p) {
-      if (typeof p.showTip === "function") return p;
-      if (p.barWindow && typeof p.barWindow.showTip === "function") return p.barWindow;
-      p = p.parent;
-    }
-    return null;
-  }
-
   function hideTip(): void {
-    const host = root.findHost();
-    if (host && typeof host.hideTip === "function") {
-      host.hideTip();
-    }
+    TipHost.hide(root);
   }
 
   Component.onDestruction: root.hideTip()
@@ -219,12 +207,10 @@ Rectangle {
             Behavior on border.color { ColorAnimation { duration: Theme.durationFast } }
 
             function updateTip(): void {
-              const host = root.findHost();
-              if (!host) return;
               if (rowMouse.containsMouse || rowBox.activeFocus) {
-                host.showTip(rowBox, rowBox.displayTitle, rowBox.tooltipMeta);
+                TipHost.show(root, rowBox, rowBox.displayTitle, rowBox.tooltipMeta);
               } else {
-                host.hideTip();
+                TipHost.hide(root);
               }
             }
 

@@ -16,6 +16,18 @@ PanelWindow {
   readonly property string monoFont: Theme.mono
   readonly property int overlayWidth: 384
 
+  function showTip(item: Item, text: string, subtext: string): void {
+    hoverTip.show(item, text, subtext);
+  }
+
+  function hideTip(): void {
+    hoverTip.hide();
+  }
+
+  HoverTooltip {
+    id: hoverTip
+  }
+
   IconResolver {
     id: iconResolver
   }

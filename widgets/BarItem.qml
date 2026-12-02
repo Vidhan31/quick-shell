@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import "../theme"
+import "../components/TooltipHelper.js" as TipHost
 
 Item {
   id: root
@@ -34,38 +35,17 @@ Item {
 
   property var barWindow: null
 
-  function findHost(): var {
-    if (root.barWindow) return root.barWindow;
-    let p = root.parent;
-    while (p) {
-      if (typeof p.showTip === "function") return p;
-      if (p.barWindow && typeof p.barWindow.showTip === "function") return p.barWindow;
-      p = p.parent;
-    }
-    return null;
-  }
-
   function updateTip(): void {
-    const host = root.findHost();
     if ((ma.containsMouse || root.activeFocus) && root.tooltip.length > 0) {
-      if (host && typeof host.showTip === "function") {
-        host.showTip(root, root.tooltip, root.tooltipSub);
-      }
+      TipHost.show(root, root, root.tooltip, root.tooltipSub);
     } else {
-      if (host && typeof host.hideTip === "function") {
-        host.hideTip();
-      }
+      TipHost.hide(root);
     }
   }
 
   onActiveFocusChanged: updateTip()
   onTooltipChanged: if (ma.containsMouse || root.activeFocus) updateTip()
-  Component.onDestruction: {
-    const host = root.findHost();
-    if (host && typeof host.hideTip === "function") {
-      host.hideTip();
-    }
-  }
+  Component.onDestruction: TipHost.hide(root)
 
   Keys.onReturnPressed: event => {
     root.clicked(null);
@@ -124,10 +104,7 @@ Item {
     acceptedButtons: root.acceptedButtons
     onContainsMouseChanged: root.updateTip()
     onClicked: mouse => {
-      const host = root.findHost();
-      if (host && typeof host.hideTip === "function") {
-        host.hideTip();
-      }
+      TipHost.hide(root);
       if (mouse.button === Qt.RightButton) {
         root.rightClicked();
       } else if (mouse.button === Qt.MiddleButton) {

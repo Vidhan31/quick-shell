@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import "../theme"
+import "TooltipHelper.js" as TipHost
 
 Rectangle {
   id: root
@@ -30,37 +31,17 @@ Rectangle {
   Accessible.name: root.tooltip.length > 0 ? root.tooltip : ""
   Accessible.description: root.tooltipSub
 
-  function findHost(): var {
-    let p = root.parent;
-    while (p) {
-      if (typeof p.showTip === "function") return p;
-      if (p.barWindow && typeof p.barWindow.showTip === "function") return p.barWindow;
-      p = p.parent;
-    }
-    return null;
-  }
-
   function updateTip(): void {
-    const host = root.findHost();
     if ((ma.containsMouse || root.activeFocus) && root.tooltip.length > 0 && root.actionable) {
-      if (host && typeof host.showTip === "function") {
-        host.showTip(root, root.tooltip, root.tooltipSub);
-      }
+      TipHost.show(root, root, root.tooltip, root.tooltipSub);
     } else {
-      if (host && typeof host.hideTip === "function") {
-        host.hideTip();
-      }
+      TipHost.hide(root);
     }
   }
 
   onActiveFocusChanged: updateTip()
   onTooltipChanged: if (ma.containsMouse || root.activeFocus) updateTip()
-  Component.onDestruction: {
-    const host = root.findHost();
-    if (host && typeof host.hideTip === "function") {
-      host.hideTip();
-    }
-  }
+  Component.onDestruction: TipHost.hide(root)
 
   Keys.onReturnPressed: event => {
     if (root.actionable) {
@@ -82,10 +63,7 @@ Rectangle {
     cursorShape: root.actionable ? Qt.PointingHandCursor : Qt.ArrowCursor
     onContainsMouseChanged: root.updateTip()
     onClicked: {
-      const host = root.findHost();
-      if (host && typeof host.hideTip === "function") {
-        host.hideTip();
-      }
+      TipHost.hide(root);
       if (root.actionable) root.clicked();
     }
   }

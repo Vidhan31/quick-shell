@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import "../theme"
+import "TooltipHelper.js" as TipHost
 
 Rectangle {
   id: root
@@ -88,22 +89,7 @@ Rectangle {
     elide: Text.ElideRight
   }
 
-  function findHost(): var {
-    let p = root.parent;
-    while (p) {
-      if (typeof p.showTip === "function") return p;
-      if (p.barWindow && typeof p.barWindow.showTip === "function") return p.barWindow;
-      p = p.parent;
-    }
-    return null;
-  }
-
-  Component.onDestruction: {
-    const host = root.findHost();
-    if (host && typeof host.hideTip === "function") {
-      host.hideTip();
-    }
-  }
+  Component.onDestruction: TipHost.hide(root)
 
   Rectangle {
     id: clearBtn
@@ -130,22 +116,14 @@ Rectangle {
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
       onContainsMouseChanged: {
-        const host = root.findHost();
         if (containsMouse) {
-          if (host && typeof host.showTip === "function") {
-            host.showTip(clearBtn, "Clear text", "");
-          }
+          TipHost.show(root, clearBtn, "Clear text", "");
         } else {
-          if (host && typeof host.hideTip === "function") {
-            host.hideTip();
-          }
+          TipHost.hide(root);
         }
       }
       onClicked: {
-        const host = root.findHost();
-        if (host && typeof host.hideTip === "function") {
-          host.hideTip();
-        }
+        TipHost.hide(root);
         input.text = "";
         root.edited("");
       }

@@ -3,28 +3,14 @@ import QtQuick
 import QtQuick.Layouts
 import "../../theme"
 import "../../components"
+import "../../components/TooltipHelper.js" as TipHost
 
 Rectangle {
   id: root
 
   property string title: "Daily activity"
 
-  function findHost(): var {
-    let p = root.parent;
-    while (p) {
-      if (typeof p.showTip === "function") return p;
-      if (p.barWindow && typeof p.barWindow.showTip === "function") return p.barWindow;
-      p = p.parent;
-    }
-    return null;
-  }
-
-  Component.onDestruction: {
-    const host = root.findHost();
-    if (host && typeof host.hideTip === "function") {
-      host.hideTip();
-    }
-  }
+  Component.onDestruction: TipHost.hide(root)
 
   // Mode: "overview" (OpenCode + Antigravity) | "opencode" | "antigravity"
   property string mode: "overview"
