@@ -14,11 +14,14 @@ Item {
 
   readonly property var adapter: Bluetooth.defaultAdapter
   readonly property var devices: Bluetooth.devices.values || []
+  readonly property bool btEnabled: Boolean(adapter && adapter.enabled)
+  readonly property bool isEnabling: Boolean(adapter && adapter.state === BluetoothAdapterState.Enabling)
+  readonly property bool isBlocked: Boolean(adapter && adapter.state === BluetoothAdapterState.Blocked)
   property bool advancedOpen: false
 
   implicitWidth: Theme.popupWidthMd
-  readonly property int preferredHeight: Math.min(680, 32 + bodyCol.height)
-  property int popupHeight: 360
+  readonly property int preferredHeight: Math.min(680, Math.max(560, 32 + bodyCol.height))
+  property int popupHeight: 560
 
   Process {
     id: settingsProcess
@@ -122,6 +125,7 @@ Item {
   PopupCard {
     anchors.fill: parent
     Flickable {
+      id: flick
       anchors.fill: parent
       contentWidth: width
       contentHeight: bodyCol.height
@@ -135,9 +139,10 @@ Item {
         PopupHeader {
           width: parent.width
           title: "Bluetooth"
-          subtitle: root.adapter ? (root.adapter.discovering ? "Scanning…" : root.adapter.name) : ""
+          subtitle: root.btEnabled ? (root.adapter.discovering ? "Scanning…" : root.adapter.name) : root.adapterStateText(root.adapter ? root.adapter.state : null)
 
           IconButton {
+            visible: root.btEnabled
             glyph: "󰑓"
             fs: Theme.iconSm
             btnSize: 24
@@ -149,7 +154,8 @@ Item {
           }
 
           IconButton {
-            glyph: "󰒢"
+            glyph: "󰒓"
+            fg: Theme.ink3
             fs: Theme.iconSm
             btnSize: 24
             tooltip: "Bluetooth settings"
@@ -157,9 +163,10 @@ Item {
           }
 
           ToggleSwitch {
-            on: root.adapter ? root.adapter.enabled : false
-            enabledSwitch: root.adapter ? root.adapter.state !== BluetoothAdapterState.Blocked : false
-            tooltip: (root.adapter && root.adapter.enabled) ? "Bluetooth enabled" : "Bluetooth disabled"
+            visible: root.btEnabled
+            on: root.btEnabled
+            enabledSwitch: root.adapter ? !root.isBlocked : false
+            tooltip: root.btEnabled ? "Bluetooth enabled" : "Bluetooth disabled"
             onToggled: {
               if (root.adapter) root.adapter.enabled = !root.adapter.enabled;
             }
@@ -168,15 +175,56 @@ Item {
 
         Hairline { width: parent.width }
 
-        Text {
-          visible: root.adapter && root.adapter.state === BluetoothAdapterState.Blocked
+        Item {
+          visible: !root.btEnabled
           width: parent.width
-          text: "Adapter is blocked by rfkill. Enable it in system settings."
-          font.family: Theme.textFont
-          font.pixelSize: Theme.fontSm
-          color: Theme.warn
-          wrapMode: Text.WordWrap
+          height: Math.max(300, flick.height - 52)
+
+          ColumnLayout {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 32, 320)
+            spacing: 12
+
+            Text {
+              Layout.fillWidth: true
+              text: root.isBlocked ? "BLUETOOTH BLOCKED" : (root.isEnabling ? "ENABLING" : (!root.adapter ? "BLUETOOTH UNAVAILABLE" : "BLUETOOTH OFF"))
+              horizontalAlignment: Text.AlignHCenter
+              font.family: Theme.displayFont
+              font.pixelSize: Theme.fontXs
+              font.weight: Font.DemiBold
+              color: root.isBlocked ? Theme.warn : (root.isEnabling ? Theme.accent : Theme.ink3)
+            }
+
+            ToggleSwitch {
+              Layout.alignment: Qt.AlignHCenter
+              implicitWidth: 112
+              implicitHeight: 62
+              on: root.btEnabled || root.isEnabling
+              onColor: Theme.accent
+              enabledSwitch: Boolean(root.adapter && !root.isBlocked)
+              accessibleName: root.isEnabling ? "Bluetooth enabling" : "Enable Bluetooth"
+              tooltip: root.isBlocked ? "Blocked by rfkill" : "Enable Bluetooth"
+              onToggled: {
+                if (root.adapter) root.adapter.enabled = true;
+              }
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: root.isBlocked ? "Blocked by rfkill. Enable it in system settings." : (root.isEnabling ? "Starting Bluetooth adapter" : (!root.adapter ? "No Bluetooth adapter found" : "Tap to enable Bluetooth"))
+              horizontalAlignment: Text.AlignHCenter
+              font.family: Theme.textFont
+              font.pixelSize: Theme.fontSm
+              color: Theme.ink2
+              wrapMode: Text.WordWrap
+            }
+          }
         }
+
+        Column {
+          visible: root.btEnabled
+          width: parent.width
+          spacing: 10
 
         SectionHeader {
           width: parent.width
@@ -626,6 +674,7 @@ Item {
           fg: Theme.ink2
           visible: root.adapter !== null && root.adapter !== undefined
           onClicked: root.advancedOpen = !root.advancedOpen
+        }
         }
       }
     }

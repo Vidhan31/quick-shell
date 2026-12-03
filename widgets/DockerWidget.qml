@@ -34,7 +34,7 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
       text: ""
       font.family: Theme.mono
-      font.pixelSize: Theme.fontGlyphLg + 2
+      font.pixelSize: Theme.fontGlyphLg + 4
       color: root.iconColor
 
       Behavior on color { ColorAnimation { duration: Theme.durationFast } }

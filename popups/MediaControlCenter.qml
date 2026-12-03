@@ -47,8 +47,8 @@ Item {
 
 
   implicitWidth: Theme.popupWidthMd
-  readonly property int preferredHeight: Math.min(360, Theme.cardPadding * 2 + bodyCol.height)
-  property int popupHeight: 240
+  readonly property int preferredHeight: Math.min(360, Math.max(280, Theme.cardPadding * 2 + bodyCol.height))
+  property int popupHeight: 280
 
   function syncHeight() {
     if (bodyCol.height > 0)

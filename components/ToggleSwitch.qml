@@ -13,8 +13,8 @@ Item {
   property string tooltipSub: ""
   property string accessibleName: tooltip.length > 0 ? tooltip : "Toggle"
 
-  implicitWidth: 58
-  implicitHeight: 32
+  implicitWidth: 42
+  implicitHeight: 22
   opacity: root.enabledSwitch ? 1.0 : 0.35
   activeFocusOnTab: root.enabledSwitch
 
@@ -60,27 +60,30 @@ Item {
   }
 
   Rectangle {
+    id: track
     anchors.fill: parent
-    radius: 5
-    color: root.on ? root.onColor : (ma.containsMouse ? Theme.hoverFill : Theme.switchOff)
-    border.color: root.activeFocus ? Theme.focusRing : Theme.cardBorder
+    readonly property int pad: Math.max(3, Math.round(height * 0.14))
+    readonly property int knobSize: Math.max(8, height - pad * 2)
+    radius: Math.min(Math.round(height * 0.2), 10)
+    color: root.on ? (ma.containsMouse ? Qt.lighter(root.onColor, 1.08) : root.onColor) : (ma.containsMouse ? Theme.hoverFill : Theme.switchOff)
+    border.color: root.activeFocus ? Theme.focusRing : (root.on ? Qt.rgba(1.0, 1.0, 1.0, 0.18) : Theme.cardBorder)
     border.width: root.activeFocus ? Theme.focusRingWidth : 1
     Behavior on color { ColorAnimation { duration: Theme.durationNormal } }
     Behavior on border.color { ColorAnimation { duration: Theme.durationFast } }
 
     Rectangle {
       id: knob
-      width: parent.height * 0.5
-      height: parent.height * 0.5
+      width: track.knobSize
+      height: track.knobSize
       anchors.verticalCenter: parent.verticalCenter
-      x: root.on ? parent.width - width - 9 : 9
-      radius: 3
-      color: root.on ? Theme.ink1 : Theme.ink3
-      rotation: 45
+      x: root.on ? (parent.width - width - track.pad) : track.pad
+      radius: Math.max(2, Math.round(track.radius * 0.7))
+      color: root.on ? Theme.ink1 : (ma.containsMouse ? Theme.sliderThumb : Theme.ink3)
+      border.color: Qt.rgba(0, 0, 0, 0.22)
+      border.width: 1
       scale: ma.pressed && root.enabledSwitch ? 0.92 : 1.0
 
       Behavior on x { NumberAnimation { duration: Theme.durationNormal; easing.type: Easing.OutCubic } }
-      Behavior on rotation { NumberAnimation { duration: Theme.durationNormal; easing.type: Easing.OutCubic } }
       Behavior on color { ColorAnimation { duration: Theme.durationNormal } }
       Behavior on scale { NumberAnimation { duration: Theme.durationFast } }
     }

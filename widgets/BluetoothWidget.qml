@@ -36,7 +36,7 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
       text: root.iconGlyph
       font.family: Theme.mono
-      font.pixelSize: Theme.iconMd
+      font.pixelSize: Theme.iconBase
       color: root.statusColor
     }
 
