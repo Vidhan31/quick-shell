@@ -8,7 +8,7 @@ Singleton {
 
   readonly property color bg: "#0d1117"
   readonly property color surface: "#161b27"
-  readonly property color popupGlass: Qt.rgba(0.065, 0.08, 0.115, 0.94)
+  readonly property color popupGlass: Qt.rgba(0.065, 0.08, 0.115, 1.0)
   readonly property color inset: "#0b0f17"
   readonly property color barBg: "#0d1117"
   readonly property color cardBorder: Qt.rgba(0.40, 0.48, 0.65, 0.22)

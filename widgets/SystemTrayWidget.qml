@@ -361,11 +361,6 @@ Item {
     implicitHeight: Math.max(contextMenuCard.implicitHeight, submenuCard.visible ? (submenuCard.y + submenuCard.implicitHeight) : 0)
     color: "transparent"
 
-    BackgroundEffect.blurRegion: Region {
-      item: contextMenuCard
-      radius: Theme.radiusCard
-    }
-
     onVisibleChanged: {
       if (!visible) {
         root.pendingMenuOpen = false;
@@ -752,11 +747,6 @@ Item {
     implicitWidth: passiveCard.implicitWidth
     implicitHeight: passiveCard.implicitHeight
     color: "transparent"
-
-    BackgroundEffect.blurRegion: Region {
-      item: passiveCard
-      radius: Theme.radiusCard
-    }
 
     Rectangle {
       id: passiveCard

@@ -40,11 +40,6 @@ PopupWindow {
   grabFocus: currentPopup !== "proc" || !pinned
   color: "transparent"
 
-  BackgroundEffect.blurRegion: Region {
-    item: viewLoader.item
-    radius: Theme.radiusCard
-  }
-
   implicitWidth: lockedWidth > 0 ? lockedWidth : 440
   implicitHeight: lockedHeight > 0 ? lockedHeight : 320
 

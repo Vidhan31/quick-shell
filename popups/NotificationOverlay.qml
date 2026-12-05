@@ -105,10 +105,6 @@ PanelWindow {
 
   color: "transparent"
   readonly property Item toastColItem: toastCol
-  BackgroundEffect.blurRegion: Region {
-    item: toastCol // qmllint disable unqualified
-    radius: Theme.radiusCard
-  }
   implicitWidth: root.overlayWidth
   implicitHeight: toastCol.implicitHeight
   visible: activeList.length > 0 || activeJobsList.length > 0

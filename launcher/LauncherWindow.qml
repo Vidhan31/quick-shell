@@ -139,11 +139,6 @@ PanelWindow {
   WlrLayershell.namespace: "quickshell-launcher"
   WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
-  BackgroundEffect.blurRegion: Region {
-    item: card // qmllint disable unqualified
-    radius: Theme.radiusCard
-  }
-
   implicitHeight: card.implicitHeight
 
   function refocus(): void {
@@ -256,7 +251,7 @@ PanelWindow {
     anchors.top: parent.top
     implicitHeight: col.implicitHeight + Theme.launcherCardPadY * 2 + 2
 
-    color: Theme.tint(Theme.surface, 0.75)
+    color: Theme.popupGlass
     border.color: Theme.cardBorder
     border.width: 1
     radius: Theme.radiusCard
