@@ -12,6 +12,7 @@ Item {
 
   implicitHeight: Theme.btnHeightSm
   implicitWidth: contentRow.implicitWidth + (padding * 2)
+  clip: true
 
   Rectangle {
     id: bgRect

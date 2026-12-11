@@ -7,6 +7,7 @@ Item {
 
   implicitWidth: contentRow.implicitWidth
   implicitHeight: Math.max(20, contentRow.implicitHeight)
+  clip: true
 
   readonly property var t: Theme
   readonly property string monoFont: Theme.mono
@@ -83,13 +84,16 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
       text: {
         if (!root.hasPlayer) return "Media";
-        if (root.artist) return root.title + " • " + root.artist;
-        return root.title;
+        const cleanTitle = root.title.replace(/[\r\n]+/g, " ").trim();
+        const cleanArtist = root.artist.replace(/[\r\n]+/g, " ").trim();
+        if (cleanArtist) return cleanTitle + " • " + cleanArtist;
+        return cleanTitle;
       }
       font.family: Theme.textFont
       font.pixelSize: Theme.fontBase
       font.bold: root.isPlaying
       color: root.isPlaying ? Theme.ink1 : Theme.ink2
+      maximumLineCount: 1
       elide: Text.ElideRight
       width: Math.min(implicitWidth, 160)
     }

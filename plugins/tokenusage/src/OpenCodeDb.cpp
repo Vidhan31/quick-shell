@@ -3,10 +3,12 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QLatin1String>
 #include <QRegularExpression>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
+#include <initializer_list>
 #include <utility>
 
 namespace qs::plugins {
@@ -48,27 +50,39 @@ TokenWindow readWindowCols(const QSqlQuery &query, int offset) {
     return w;
 }
 
-bool checkMessageSchema(QSqlDatabase &db, QString &tableName) {
+QString modelIdExpr(const QString &prefix = QString()) {
+    return QStringLiteral(
+        "COALESCE(NULLIF(json_extract(%1data,'$.modelID'), ''), json_extract(%1data,'$.model.id'))")
+        .arg(prefix);
+}
+
+bool hasTableColumns(QSqlDatabase &db, const char *tableName, std::initializer_list<QLatin1String> required) {
     QSqlQuery query(db);
     query.setForwardOnly(true);
-    for (const char *tbl : {"message", "session_message"}) {
-        if (!query.exec(QStringLiteral("PRAGMA table_info(%1)").arg(QLatin1String(tbl)))) {
-            continue;
-        }
-        bool hasSessionId = false;
-        bool hasTimeCreated = false;
-        bool hasData = false;
-        while (query.next()) {
-            const QString name = query.value(1).toString();
-            if (name == QStringLiteral("session_id")) {
-                hasSessionId = true;
-            } else if (name == QStringLiteral("time_created")) {
-                hasTimeCreated = true;
-            } else if (name == QStringLiteral("data")) {
-                hasData = true;
+    if (!query.exec(QStringLiteral("PRAGMA table_info(%1)").arg(QLatin1String(tableName)))) {
+        return false;
+    }
+    int foundMask = 0;
+    const int fullMask = (1 << required.size()) - 1;
+    while (query.next()) {
+        const QString name = query.value(1).toString();
+        int bit = 0;
+        for (const QLatin1String col : required) {
+            if (name == col) {
+                foundMask |= (1 << bit);
             }
+            ++bit;
         }
-        if (hasSessionId && hasTimeCreated && hasData) {
+        if (foundMask == fullMask) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool findMessageTable(QSqlDatabase &db, QString &tableName) {
+    for (const char *tbl : {"session_message", "message"}) {
+        if (hasTableColumns(db, tbl, {QLatin1String("session_id"), QLatin1String("time_created"), QLatin1String("data")})) {
             tableName = QLatin1String(tbl);
             return true;
         }
@@ -85,23 +99,14 @@ bool checkJsonSupport(QSqlDatabase &db) {
     return query.next() && query.value(0).toInt() == 1;
 }
 
-bool hasSessionTable(QSqlDatabase &db) {
-    QSqlQuery query(db);
-    query.setForwardOnly(true);
-    if (!query.exec(QStringLiteral("PRAGMA table_info(session)"))) {
-        return false;
-    }
-    bool hasId = false;
-    bool hasTitle = false;
-    while (query.next()) {
-        const QString name = query.value(1).toString();
-        if (name == QStringLiteral("id")) {
-            hasId = true;
-        } else if (name == QStringLiteral("title")) {
-            hasTitle = true;
+bool findSessionTable(QSqlDatabase &db, QString &tableName) {
+    for (const char *tbl : {"session_v2", "session"}) {
+        if (hasTableColumns(db, tbl, {QLatin1String("id"), QLatin1String("title")})) {
+            tableName = QLatin1String(tbl);
+            return true;
         }
     }
-    return hasId && hasTitle;
+    return false;
 }
 
 bool queryAllWindows(QSqlDatabase &db,
@@ -166,7 +171,7 @@ bool queryAllModels(QSqlDatabase &db,
 
     QStringList cols;
     cols.reserve(1 + 6 * (1 + rangeDays.size()));
-    cols << QStringLiteral("json_extract(data,'$.modelID')");
+    cols << QStringLiteral("%1 AS model_id").arg(modelIdExpr());
     appendWindowCols(cols, QString()); // allTime
     const QString timeFilter = QStringLiteral("FILTER (WHERE time_created >= ?)");
     for (int i = 0; i < rangeDays.size(); ++i) {
@@ -175,7 +180,7 @@ bool queryAllModels(QSqlDatabase &db,
 
     query.prepare(QStringLiteral(
         "SELECT %1 FROM %2 WHERE json_valid(data) AND time_created >= 0 AND time_created < ? "
-        "GROUP BY json_extract(data,'$.modelID')").arg(cols.join(u','), tableName));
+        "GROUP BY model_id").arg(cols.join(u','), tableName));
     for (int d : rangeDays) {
         bindTimestampCols(query, bounds.end - qint64(d) * 24 * 60 * 60 * 1000);
     }
@@ -213,16 +218,16 @@ bool queryDaily(QSqlDatabase &db,
     query.setForwardOnly(true);
     const QString sql = QStringLiteral(
         "SELECT strftime('%Y-%m-%d', time_created / 1000, 'unixepoch', '%1') AS day,"
-        " COALESCE(json_extract(data,'$.modelID'), '(unknown)'),"
+        " COALESCE(%2, '(unknown)') AS model_id,"
         " COALESCE(SUM(CAST(json_extract(data,'$.tokens.input') AS INTEGER)),0),"
         " COALESCE(SUM(CAST(json_extract(data,'$.tokens.output') AS INTEGER)),0),"
         " COALESCE(SUM(CAST(json_extract(data,'$.tokens.cache.read') AS INTEGER)),0),"
         " COALESCE(SUM(CAST(json_extract(data,'$.tokens.cache.write') AS INTEGER)),0),"
         " COALESCE(SUM(CAST(json_extract(data,'$.tokens.reasoning') AS INTEGER)),0),"
         " COALESCE(SUM(CAST(json_extract(data,'$.cost') AS REAL)),0)"
-        " FROM %2"
+        " FROM %3"
         " WHERE json_valid(data) AND time_created >= ? AND time_created < ?"
-        " GROUP BY day, json_extract(data,'$.modelID')").arg(tzModifier, tableName);
+        " GROUP BY day, model_id").arg(tzModifier, modelIdExpr(), tableName);
     query.prepare(sql);
     query.addBindValue(startMs);
     query.addBindValue(endMs);
@@ -253,13 +258,14 @@ bool queryRecentConversations(QSqlDatabase &db,
                               QString *error) {
     QSqlQuery query(db);
     query.setForwardOnly(true);
-    const bool withSession = hasSessionTable(db);
+    QString sessionTable;
+    const bool withSession = findSessionTable(db, sessionTable);
     const QString p = withSession ? QStringLiteral("m.") : QString();
     const QString sessionCols = withSession
         ? QStringLiteral("COALESCE(s.title, ''), COALESCE(s.directory, '')")
         : QStringLiteral("'', ''");
     const QString fromClause = withSession
-        ? QStringLiteral("%1 m LEFT JOIN session s ON s.id = m.session_id").arg(tableName)
+        ? QStringLiteral("%1 m LEFT JOIN %2 s ON s.id = m.session_id").arg(tableName, sessionTable)
         : tableName;
 
     const QString sql = QStringLiteral(
@@ -271,12 +277,12 @@ bool queryRecentConversations(QSqlDatabase &db,
         " COALESCE(SUM(CAST(json_extract(%1data,'$.tokens.cache.write') AS INTEGER)), 0) AS cw,"
         " COALESCE(SUM(CAST(json_extract(%1data,'$.tokens.reasoning') AS INTEGER)), 0) AS reas,"
         " COALESCE(SUM(CAST(json_extract(%1data,'$.cost') AS REAL)), 0) AS cost,"
-        " COALESCE(MAX(json_extract(%1data,'$.modelID')), '')"
+        " COALESCE(MAX(%4), '')"
         " FROM %3"
         " WHERE json_valid(%1data) AND %1time_created >= 0 AND %1time_created < ?"
         " GROUP BY %1session_id"
         " HAVING (inp + outp + cr + cw) > 0"
-        " ORDER BY last_ts DESC LIMIT 20").arg(p, sessionCols, fromClause);
+        " ORDER BY last_ts DESC LIMIT 20").arg(p, sessionCols, fromClause, modelIdExpr(p));
 
     query.prepare(sql);
     query.addBindValue(endMs);
@@ -343,7 +349,7 @@ bool collectFromOpenCodeDb(const QString &path,
 
     QSqlDatabase &db = scopedDb.db();
     QString tableName;
-    if (!checkMessageSchema(db, tableName)) {
+    if (!findMessageTable(db, tableName)) {
         *error = QStringLiteral("Unexpected message table layout in %1").arg(path);
         return false;
     }
